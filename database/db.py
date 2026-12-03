@@ -604,6 +604,42 @@ class Database:
             ).fetchone()
         return int(row["total"]) if row else 0
 
+    # ------------------------------------------------------------ data deletion
+
+    def clear_moods(self) -> int:
+        """Delete every mood check-in and return the number removed."""
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM moods")
+            return cursor.rowcount
+
+    def clear_journal_entries(self) -> int:
+        """Delete every journal entry and return the number removed."""
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM journal_entries")
+            return cursor.rowcount
+
+    def clear_all_user_data(self) -> dict[str, int]:
+        """Erase check-ins, journal entries, memories and consent flags."""
+        with self.connect() as connection:
+            counts = {
+                "moods": int(
+                    connection.execute("SELECT COUNT(*) FROM moods").fetchone()[0]
+                ),
+                "journal": int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM journal_entries"
+                    ).fetchone()[0]
+                ),
+                "memories": int(
+                    connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+                ),
+            }
+            connection.execute("DELETE FROM moods")
+            connection.execute("DELETE FROM journal_entries")
+            connection.execute("DELETE FROM memories")
+            connection.execute("DELETE FROM consent_settings")
+        return counts
+
     # ----------------------------------------------------------------- consent
 
     def get_consent(self, key: str) -> bool:

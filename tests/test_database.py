@@ -226,3 +226,20 @@ def test_entry_date_defaults_to_today(tmp_path: Path) -> None:
     db.initialize()
     db.add_mood(5)
     assert db.get_moods()[0]["entry_date"] == utc_today_iso()
+
+
+def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    db.add_mood(5, entry_date="2026-12-01")
+    db.add_journal_entry("2026-12-01", "title", "private body")
+    db.set_consent("memory", True)
+    db.add_memory("likes tea")
+
+    result = db.clear_all_user_data()
+
+    assert result == {"moods": 1, "journal": 1, "memories": 1}
+    assert db.mood_count() == 0
+    assert db.journal_count() == 0
+    assert db.memory_count() == 0
+    assert db.get_consent("memory") is False
