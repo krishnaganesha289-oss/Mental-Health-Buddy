@@ -26,6 +26,8 @@ class Settings:
     request_timeout: float = 120.0
     db_path: Path = field(default_factory=lambda: Path("data/mental_health_buddy.db"))
     max_history: int = 20
+    emotion_backend: str = "auto"
+    emotion_model: str = "j-hartmann/emotion-english-distilroberta-base"
 
     def __post_init__(self) -> None:
         if not self.ollama_host.strip():
@@ -36,6 +38,12 @@ class Settings:
             raise ValueError("request_timeout must be greater than zero")
         if self.max_history < 1:
             raise ValueError("max_history must be at least one")
+        if self.emotion_backend not in {"auto", "lexicon", "transformer"}:
+            raise ValueError(
+                "emotion_backend must be one of: auto, lexicon, transformer"
+            )
+        if not self.emotion_model.strip():
+            raise ValueError("emotion_model must not be empty")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -56,4 +64,8 @@ class Settings:
             request_timeout=float(number("REQUEST_TIMEOUT", "120.0", float)),  # type: ignore[arg-type]
             db_path=Path(str(_env("DB_PATH", "data/mental_health_buddy.db"))).expanduser(),
             max_history=int(number("MAX_HISTORY", "20", int)),  # type: ignore[arg-type]
+            emotion_backend=_env("EMOTION_BACKEND", "auto"),
+            emotion_model=_env(
+                "EMOTION_MODEL", "j-hartmann/emotion-english-distilroberta-base"
+            ),
         )

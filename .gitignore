@@ -52,3 +52,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Agent workspace
+.superpowers/

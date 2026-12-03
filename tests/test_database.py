@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from database.db import Database
+from utils.helpers import utc_today_iso
 
 
-def test_initialize_creates_schema(tmp_path: Path) -> None:
+def test_initialize_creates_schema_and_sets_version(tmp_path: Path) -> None:
     db = Database(tmp_path / "nested" / "mood.db")
     db.initialize()
 
@@ -19,30 +21,208 @@ def test_initialize_creates_schema(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             )
         }
-    assert {"moods", "app_settings"} <= tables
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    assert {"moods", "journal_entries", "memories", "consent_settings", "app_settings"} <= tables
+    assert version == 3
 
 
-def test_add_and_read_moods(tmp_path: Path) -> None:
+def test_initialize_is_idempotent(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    db.initialize()
+    assert db.mood_count() == 0
+
+
+def test_add_and_read_moods_with_wellbeing_fields(tmp_path: Path) -> None:
     db = Database(tmp_path / "mood.db")
     db.initialize()
 
     assert db.mood_count() == 0
-    first = db.add_mood(4, "  a quiet morning  ")
-    second = db.add_mood(2)
+    first = db.add_mood(
+        7,
+        "  a quiet morning  ",
+        stress_level=6,
+        sleep_hours=7.5,
+        sleep_quality=4,
+        emotions=["anxiety", "stress"],
+        entry_date="2026-12-01",
+    )
+    second = db.add_mood(2, entry_date="2026-12-02")
 
     assert first == 1
     assert second == 2
     assert db.mood_count() == 2
     entries = db.get_moods()
-    assert [entry["score"] for entry in entries] == [2, 4]
+    assert [entry["score"] for entry in entries] == [2, 7]
     assert entries[1]["note"] == "a quiet morning"
+    assert entries[1]["stress_level"] == 6
+    assert entries[1]["sleep_hours"] == 7.5
+    assert entries[1]["sleep_quality"] == 4
+    assert entries[1]["emotions"] == ["anxiety", "stress"]
+    assert entries[1]["entry_date"] == "2026-12-01"
+    assert entries[0]["stress_level"] is None
+    assert entries[0]["emotions"] == []
     assert entries[0]["created_at"]
 
 
-def test_invalid_inputs_are_rejected(tmp_path: Path) -> None:
+def test_mood_date_lookup_update_and_delete(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    mood_id = db.add_mood(5, "first", entry_date="2026-12-01")
+
+    found = db.get_mood_by_date("2026-12-01")
+    assert found is not None and found["id"] == mood_id
+
+    assert db.update_mood(
+        mood_id,
+        8,
+        "updated",
+        stress_level=3,
+        sleep_hours=8.0,
+        sleep_quality=5,
+        emotions=["happiness"],
+        entry_date="2026-12-01",
+    )
+    updated = db.get_mood(mood_id)
+    assert updated is not None
+    assert updated["score"] == 8
+    assert updated["note"] == "updated"
+    assert updated["emotions"] == ["happiness"]
+
+    assert db.delete_mood(mood_id) is True
+    assert db.get_mood(mood_id) is None
+    assert db.delete_mood(mood_id) is False
+
+
+def test_moods_filter_by_date_range(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    db.add_mood(4, entry_date="2026-11-01")
+    db.add_mood(6, entry_date="2026-11-15")
+    db.add_mood(9, entry_date="2026-12-01")
+
+    entries = db.get_moods(since="2026-11-10", until="2026-11-30")
+    assert [entry["score"] for entry in entries] == [6]
+
+
+def test_invalid_mood_inputs_are_rejected(tmp_path: Path) -> None:
     db = Database(tmp_path / "mood.db")
     db.initialize()
     with pytest.raises(ValueError):
-        db.add_mood(9)
+        db.add_mood(11)
+    with pytest.raises(ValueError):
+        db.add_mood(5, stress_level=11)
+    with pytest.raises(ValueError):
+        db.add_mood(5, sleep_hours=25)
     with pytest.raises(ValueError):
         db.get_moods(0)
+
+
+def test_legacy_one_to_five_schema_is_migrated_without_data_loss(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(db_path)
+    connection.executescript(
+        """
+        CREATE TABLE moods (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+            note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_moods_created_at ON moods(created_at);
+        INSERT INTO moods (created_at, score, note)
+        VALUES ('2026-11-20T10:00:00+00:00', 3, 'legacy low');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    db = Database(db_path)
+    db.initialize()
+
+    entries = db.get_moods()
+    assert len(entries) == 1
+    assert entries[0]["score"] == 3
+    assert entries[0]["note"] == "legacy low"
+    assert entries[0]["entry_date"] == "2026-11-20"
+    assert entries[0]["emotions"] == []
+    assert db.add_mood(10, entry_date="2026-12-01") == 2
+
+
+def test_journal_crud_search_and_delete(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    assert db.journal_count() == 0
+
+    entry_id = db.add_journal_entry(
+        "2026-12-01",
+        "  A difficult day  ",
+        "  I felt heard after a walk.  ",
+        emotions=["sadness", "happiness"],
+    )
+    assert entry_id == 1
+    entry = db.get_journal_entry(entry_id)
+    assert entry is not None
+    assert entry["title"] == "A difficult day"
+    assert entry["content"] == "I felt heard after a walk."
+    assert entry["emotions"] == ["sadness", "happiness"]
+
+    assert db.update_journal_entry(
+        entry_id, "2026-12-02", "Better", "A calmer evening.", emotions=["happiness"]
+    )
+    assert db.get_journal_entry(entry_id)["entry_date"] == "2026-12-02"
+
+    assert len(db.get_journal_entries(search="calmer")) == 1
+    assert db.get_journal_entries(search="missing") == []
+    assert db.delete_journal_entry(entry_id) is True
+    assert db.journal_count() == 0
+
+
+def test_memory_crud_and_consent(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+
+    assert db.get_consent("memory") is False
+    db.set_consent("memory", True)
+    assert db.get_consent("memory") is True
+
+    memory_id = db.add_memory("  likes morning walks  ", category="preference")
+    memories = db.get_memories()
+    assert len(memories) == 1
+    assert memories[0]["content"] == "likes morning walks"
+    assert memories[0]["category"] == "preference"
+
+    db.update_memory(memory_id, "prefers evening walks", category="preference")
+    assert db.get_memories()[0]["content"] == "prefers evening walks"
+
+    assert db.delete_memory(memory_id) is True
+    assert db.memory_count() == 0
+
+    db.add_memory("one")
+    db.add_memory("two")
+    assert db.clear_memories() == 2
+    assert db.memory_count() == 0
+
+    db.set_consent("memory", False)
+    assert db.get_consent("memory") is False
+
+
+def test_add_memory_requires_non_empty_content(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.add_memory("   ")
+    with pytest.raises(ValueError):
+        db.add_journal_entry("2026-12-01", "title", "   ")
+
+
+def test_entry_date_defaults_to_today(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mood.db")
+    db.initialize()
+    db.add_mood(5)
+    assert db.get_moods()[0]["entry_date"] == utc_today_iso()
