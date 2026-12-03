@@ -62,7 +62,7 @@ def test_normal_reply_uses_system_prompt_and_recent_history() -> None:
     assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert messages[1]["content"] == "recent"
     assert messages[-1] == {"role": "user", "content": "today was rough"}
-    assert len(messages) == 5
+    assert len(messages) == 4
 
 
 @pytest.mark.parametrize(
@@ -86,3 +86,60 @@ def test_empty_input_and_empty_reply_are_rejected() -> None:
     empty = Chatbot(FakeClient(reply=""), Settings())  # type: ignore[arg-type]
     with pytest.raises(ChatbotError, match="empty reply"):
         empty.respond("hello")
+
+
+def test_normal_reply_includes_emotion_estimate_and_disclaimer() -> None:
+    client = FakeClient(reply="That sounds painful. What has it been like today?")
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+
+    response = bot.respond("I feel very sad and lonely")
+
+    assert response.crisis is False
+    assert response.emotion is not None
+    assert response.emotion.primary in {"sadness", "loneliness", "mixed"}
+    assert response.emotion.confidence is None
+    assert response.emotion.backend == "lexicon"
+    assert "not a psychological" in response.emotion.disclaimer
+
+
+def test_concern_keeps_model_reply_and_adds_safety_note() -> None:
+    client = FakeClient(reply="I'm glad you told me. Are you safe right now?")
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+
+    response = bot.respond("My partner hits me and I am afraid to go home.")
+
+    assert response.crisis is False
+    assert response.safety is not None
+    assert response.safety.level == "concern"
+    assert response.text == "I'm glad you told me. Are you safe right now?"
+    assert len(client.calls) == 1
+    assert any(
+        message["role"] == "system" and "Safety note" in message["content"]
+        for message in client.calls[0]
+    )
+
+
+def test_approved_context_is_added_as_a_separate_system_message() -> None:
+    client = FakeClient()
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+    context = "Recent self-reported mood check-ins: average mood 5.0/10."
+
+    bot.respond("hello", context=context)
+
+    messages = client.calls[0]
+    assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
+    assert messages[1]["role"] == "system"
+    assert "average mood 5.0/10" in messages[1]["content"]
+    assert "not clinical" in messages[1]["content"].lower()
+
+
+def test_crisis_skips_emotion_and_context_work() -> None:
+    client = FakeClient()
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+
+    response = bot.respond("I want to kill myself", context="some context")
+
+    assert response.crisis is True
+    assert response.emotion is None
+    assert response.safety is not None and response.safety.level == "crisis"
+    assert client.calls == []

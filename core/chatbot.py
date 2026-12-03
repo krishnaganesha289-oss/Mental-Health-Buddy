@@ -12,7 +12,13 @@ from core.ollama_client import (
     OllamaModelNotFoundError,
     OllamaUnavailableError,
 )
-from modules.safety import crisis_response, detect_crisis
+from modules.emotion_detector import EmotionResult, detect_emotion
+from modules.safety import (
+    SafetyAssessment,
+    assess_safety,
+    crisis_response,
+    safety_response,
+)
 
 SYSTEM_PROMPT = (
     "You are Mental Health Buddy, a gentle AI wellness companion for a person "
@@ -23,10 +29,15 @@ SYSTEM_PROMPT = (
     "the person described, then ask one open, genuine question that helps them "
     "say more. Keep replies short (two to four sentences), calm, and human. "
     "Avoid generic motivational sayings, cliches, bullet-point advice dumps, "
-    "and cheerful reassurance. Do not invent facts about the person or promise "
+    "and cheerful reassurance. Do not force positivity or imply that distress "
+    "should be quickly fixed. Do not invent facts about the person or promise "
     "that things will get better. If they describe severe distress or danger, "
     "encourage them to contact a qualified professional or a local helpline, "
-    "and make clear you cannot provide emergency help."
+    "and make clear you cannot provide emergency help.\n\n"
+    "You may receive a text-based emotion estimate and the person's own recent "
+    "mood check-in summary. Treat these as uncertain signals, never as facts or "
+    "a diagnosis. You may also receive user-approved memories; use them only to "
+    "support continuity, never recite them mechanically."
 )
 
 
@@ -36,10 +47,13 @@ class ChatbotError(RuntimeError):
 
 @dataclass(frozen=True)
 class ChatResponse:
-    """A reply plus the safety state used to produce it."""
+    """A reply plus the safety and emotion state used to produce it."""
 
     text: str
     crisis: bool = False
+    safety: SafetyAssessment | None = None
+    emotion: EmotionResult | None = None
+    support_message: str | None = None
 
 
 class Chatbot:
@@ -50,33 +64,84 @@ class Chatbot:
         self.settings = settings
 
     def build_messages(
-        self, user_text: str, history: Sequence[Mapping[str, str]] | None = None
+        self,
+        user_text: str,
+        history: Sequence[Mapping[str, str]] | None = None,
+        *,
+        context: str | None = None,
+        safety_note: str | None = None,
     ) -> list[dict[str, str]]:
-        """Build the Ollama message list with a bounded recent history."""
-        prior = list(history or [])[-self.settings.max_history :]
-        return [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            *(
-                {"role": str(turn["role"]), "content": str(turn["content"])}
-                for turn in prior
-            ),
-            {"role": "user", "content": user_text},
+        """Build the Ollama message list with bounded history and context."""
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": SYSTEM_PROMPT}
         ]
+        approved = (context or "").strip()
+        if approved:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "User-approved personalisation context. Use it only to "
+                        "inform continuity and tone; do not recite it, overstate "
+                        "it, or treat it as a diagnosis. It contains aggregate "
+                        "mood signals and, only if the user consented, saved "
+                        "memories — never private journal text. These are "
+                        "self-reported signals, not clinical data.\n\n" + approved
+                    ),
+                }
+            )
+        if safety_note:
+            messages.append({"role": "system", "content": safety_note})
+        prior = list(history or [])[-self.settings.max_history :]
+        messages.extend(
+            {"role": str(turn["role"]), "content": str(turn["content"])}
+            for turn in prior
+        )
+        messages.append({"role": "user", "content": user_text})
+        return messages
 
     def respond(
-        self, user_text: str, history: Sequence[Mapping[str, str]] | None = None
+        self,
+        user_text: str,
+        history: Sequence[Mapping[str, str]] | None = None,
+        *,
+        context: str | None = None,
+        emotion: EmotionResult | None = None,
     ) -> ChatResponse:
         """Screen for crisis, then ask the configured local model for a reply."""
         message = user_text.strip()
         if not message:
             raise ChatbotError("Please type a message before sending.")
 
-        if detect_crisis(message):
-            return ChatResponse(crisis_response(), crisis=True)
+        assessment = assess_safety(message)
+        if assessment.is_crisis:
+            return ChatResponse(
+                crisis_response(),
+                crisis=True,
+                safety=assessment,
+                support_message=crisis_response(),
+            )
+
+        if emotion is None:
+            try:
+                emotion = detect_emotion(
+                    message,
+                    backend=self.settings.emotion_backend,
+                    model_name=self.settings.emotion_model,
+                )
+            except Exception:
+                emotion = None
 
         try:
             self.client.ensure_model()
-            reply = self.client.chat(self.build_messages(message, history))
+            reply = self.client.chat(
+                self.build_messages(
+                    message,
+                    history,
+                    context=context,
+                    safety_note=assessment.safety_note or None,
+                )
+            )
         except OllamaModelNotFoundError as exc:
             raise ChatbotError(str(exc)) from exc
         except OllamaUnavailableError as exc:
@@ -84,6 +149,11 @@ class Chatbot:
         except OllamaError as exc:
             raise ChatbotError(f"Could not get a reply from Ollama: {exc}") from exc
 
-        if not reply:
+        if not reply or not reply.strip():
             raise ChatbotError("The model returned an empty reply. Please try again.")
-        return ChatResponse(reply)
+        return ChatResponse(
+            reply.strip(),
+            safety=assessment,
+            emotion=emotion,
+            support_message=safety_response(assessment),
+        )
