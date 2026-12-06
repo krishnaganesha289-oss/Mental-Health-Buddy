@@ -16,8 +16,7 @@ st.set_page_config(
 
 from utils.app_state import get_database, get_settings  # noqa: E402
 
-# Conversation lives only in this browser session; nothing is sent to a server
-# other than the local Ollama instance.
+# Conversation lives only in this browser session; no raw chat is persisted.
 st.session_state.setdefault("messages", [])
 
 settings = get_settings()
@@ -25,12 +24,9 @@ get_database()  # initialize local SQLite schema on first run
 
 with st.sidebar:
     st.markdown("### Mental Health Buddy")
-    st.caption("A quiet, private place to check in.")
-    st.divider()
-    st.caption(
-        "AI wellness companion only — not a psychologist, not a diagnostic service, "
-        "and not for emergencies."
-    )
+    st.caption("A private place to check in, reflect, and find support.")
+    st.caption(f"Local model: `{settings.ollama_model}`")
+    st.caption("Wellness support only — not a diagnosis or emergency service.")
 
 pages = [
     st.Page(
@@ -47,15 +43,51 @@ pages = [
     ),
     st.Page(
         "app_pages/mood_tracker.py",
-        title="Mood Tracker",
+        title="Mood tracker",
         icon=":material/mood:",
-        help="Record and review how you feel",
+        help="Record and review daily check-ins",
+    ),
+    st.Page(
+        "app_pages/insights.py",
+        title="Insights",
+        icon=":material/bar_chart:",
+        help="Mood, emotion, stress, and sleep patterns",
+    ),
+    st.Page(
+        "app_pages/journal.py",
+        title="Journal",
+        icon=":material/book:",
+        help="Private dated journal entries",
+    ),
+    st.Page(
+        "app_pages/wellness.py",
+        title="Wellness toolkit",
+        icon=":material/self_improvement:",
+        help="Optional grounding and coping activities",
+    ),
+    st.Page(
+        "app_pages/thought_reframer.py",
+        title="Thought Reframer",
+        icon=":material/psychology:",
+        help="A structured, editable reflection on an automatic thought",
+    ),
+    st.Page(
+        "app_pages/wellness_report.py",
+        title="My Wellness Report",
+        icon=":material/description:",
+        help="Create and export a date-bounded summary of selected personal wellness data",
+    ),
+    st.Page(
+        "app_pages/memories.py",
+        title="Memories",
+        icon=":material/bookmarks:",
+        help="Review and control user-approved memories",
     ),
     st.Page(
         "app_pages/settings.py",
         title="Settings",
         icon=":material/settings:",
-        help="Local configuration and connection status",
+        help="Local configuration, privacy, and data controls",
     ),
 ]
 
