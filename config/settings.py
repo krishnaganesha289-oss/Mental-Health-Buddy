@@ -28,6 +28,12 @@ class Settings:
     max_history: int = 20
     emotion_backend: str = "auto"
     emotion_model: str = "j-hartmann/emotion-english-distilroberta-base"
+    stt_model: str = "base.en"
+    stt_device: str = "cpu"
+    stt_compute_type: str = "int8"
+    piper_voice: str = "en_US-lessac-medium"
+    piper_dir: Path = field(default_factory=lambda: Path("data/models/piper"))
+    tts_engine: str = "auto"
 
     def __post_init__(self) -> None:
         if not self.ollama_host.strip():
@@ -44,6 +50,24 @@ class Settings:
             )
         if not self.emotion_model.strip():
             raise ValueError("emotion_model must not be empty")
+        if not self.stt_model.strip():
+            raise ValueError("stt_model must not be empty")
+        if self.stt_device not in {"cpu", "cuda", "auto"}:
+            raise ValueError("stt_device must be one of: cpu, cuda, auto")
+        if self.stt_compute_type not in {
+            "int8",
+            "int8_float16",
+            "float16",
+            "float32",
+        }:
+            raise ValueError(
+                "stt_compute_type must be one of: int8, int8_float16, "
+                "float16, float32"
+            )
+        if not self.piper_voice.strip():
+            raise ValueError("piper_voice must not be empty")
+        if self.tts_engine not in {"auto", "piper", "system"}:
+            raise ValueError("tts_engine must be one of: auto, piper, system")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -68,4 +92,10 @@ class Settings:
             emotion_model=_env(
                 "EMOTION_MODEL", "j-hartmann/emotion-english-distilroberta-base"
             ),
+            stt_model=_env("WHISPER_MODEL", "base.en"),
+            stt_device=_env("STT_DEVICE", "cpu"),
+            stt_compute_type=_env("STT_COMPUTE_TYPE", "int8"),
+            piper_voice=_env("PIPER_VOICE", "en_US-lessac-medium"),
+            piper_dir=Path(str(_env("PIPER_DIR", "data/models/piper"))).expanduser(),
+            tts_engine=_env("TTS_ENGINE", "auto"),
         )

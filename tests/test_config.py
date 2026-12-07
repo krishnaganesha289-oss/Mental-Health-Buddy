@@ -51,3 +51,22 @@ def test_validation_rejects_bad_values() -> None:
         Settings(max_history=0)
     with pytest.raises(ValueError, match="emotion_backend"):
         Settings(emotion_backend="magic")
+
+
+def test_voice_defaults_and_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MHB_WHISPER_MODEL", "small.en")
+    monkeypatch.setenv("MHB_STT_DEVICE", "cpu")
+    monkeypatch.setenv("MHB_STT_COMPUTE_TYPE", "int8")
+    monkeypatch.setenv("MHB_PIPER_VOICE", "en_US-ryan-medium")
+    monkeypatch.setenv("MHB_TTS_ENGINE", "auto")
+    settings = Settings.from_env()
+    assert settings.stt_model == "small.en"
+    assert settings.stt_device == "cpu"
+    assert settings.stt_compute_type == "int8"
+    assert settings.piper_voice == "en_US-ryan-medium"
+    assert settings.tts_engine == "auto"
+
+
+def test_invalid_tts_engine_is_rejected() -> None:
+    with pytest.raises(ValueError, match="tts_engine"):
+        Settings(tts_engine="cloud")

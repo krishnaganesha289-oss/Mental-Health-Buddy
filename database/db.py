@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -22,11 +23,15 @@ from utils.helpers import (
     validate_sleep_hours,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_CATEGORY = "general"
 MAX_MEMORY_LENGTH = 1000
 MAX_EMOTION_TAGS = 20
 MAX_THOUGHT_TEXT_LENGTH = 4000
+MAX_VOICE_TITLE_LENGTH = 80
+MAX_VOICE_MESSAGE_LENGTH = 8000
+VOICE_MODES = {"companion", "walk_talk"}
+VOICE_STYLES = {"empathetic", "guide", "coach"}
 
 
 def _normalise_emotions(emotions: Iterable[str] | str | None) -> str:
@@ -206,6 +211,41 @@ class Database:
 
             connection.execute(
                 """
+                CREATE TABLE IF NOT EXISTS voice_conversations (
+                    id            TEXT PRIMARY KEY,
+                    created_at    TEXT NOT NULL,
+                    updated_at    TEXT NOT NULL,
+                    ended_at      TEXT,
+                    mode          TEXT NOT NULL
+                                  CHECK (mode IN ('companion','walk_talk')),
+                    style         TEXT NOT NULL,
+                    title         TEXT NOT NULL DEFAULT '',
+                    message_count INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS voice_messages (
+                    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id    TEXT NOT NULL
+                        REFERENCES voice_conversations(id) ON DELETE CASCADE,
+                    role               TEXT NOT NULL
+                        CHECK (role IN ('user','assistant')),
+                    content            TEXT NOT NULL,
+                    created_at         TEXT NOT NULL,
+                    emotion_primary    TEXT,
+                    emotion_confidence REAL,
+                    emotion_source     TEXT,
+                    crisis             INTEGER NOT NULL DEFAULT 0,
+                    safety_level       TEXT,
+                    support_message    TEXT
+                )
+                """
+            )
+
+            connection.execute(
+                """
                 CREATE TABLE IF NOT EXISTS user_profile (
                     id                  INTEGER PRIMARY KEY CHECK (id = 1),
                     display_name        TEXT NOT NULL DEFAULT '',
@@ -248,6 +288,14 @@ class Database:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_wellness_reports_created_at "
                 "ON wellness_reports(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_voice_conversations_created_at "
+                "ON voice_conversations(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_voice_messages_conversation "
+                "ON voice_messages(conversation_id, id)"
             )
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -1102,7 +1150,13 @@ class Database:
                         "SELECT COUNT(*) FROM user_profile"
                     ).fetchone()[0]
                 ),
+                "voice_conversations": int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM voice_conversations"
+                    ).fetchone()[0]
+                ),
             }
+            connection.execute("DELETE FROM voice_conversations")
             connection.execute("DELETE FROM wellness_reports")
             connection.execute("DELETE FROM thought_reframing_exercises")
             connection.execute("DELETE FROM moods")
@@ -1112,6 +1166,260 @@ class Database:
             connection.execute("DELETE FROM consent_settings")
         return counts
 
+    # -------------------------------------------------- preferences and voice
+
+    @staticmethod
+    def _setting_name(key: str) -> str:
+        name = key.strip() if isinstance(key, str) else ""
+        if not name:
+            raise ValueError("Setting key must not be empty")
+        return name
+
+    def get_app_setting(self, key: str, default: str | None = None) -> str | None:
+        """Return a stored application preference, or ``default`` if unset."""
+        name = self._setting_name(key)
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM app_settings WHERE key = ?", (name,)
+            ).fetchone()
+        return str(row["value"]) if row is not None else default
+
+    def set_app_setting(self, key: str, value: str | int | float | bool) -> None:
+        """Persist an application preference as text."""
+        name = self._setting_name(key)
+        if isinstance(value, bool):
+            text = "1" if value else "0"
+        elif isinstance(value, (int, float)):
+            text = str(value)
+        elif isinstance(value, str):
+            text = value
+        else:
+            raise ValueError("Setting value must be text or a number")
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                (name, text, utc_now_iso()),
+            )
+
+    def delete_app_setting(self, key: str) -> bool:
+        name = self._setting_name(key)
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM app_settings WHERE key = ?", (name,)
+            )
+        return cursor.rowcount > 0
+
+    @staticmethod
+    def _voice_mode(mode: str) -> str:
+        value = mode.strip().lower() if isinstance(mode, str) else ""
+        if value not in VOICE_MODES:
+            raise ValueError(
+                "mode must be one of: " + ", ".join(sorted(VOICE_MODES))
+            )
+        return value
+
+    @staticmethod
+    def _voice_style(style: str) -> str:
+        value = style.strip().lower() if isinstance(style, str) else ""
+        if value not in VOICE_STYLES:
+            raise ValueError(
+                "style must be one of: " + ", ".join(sorted(VOICE_STYLES))
+            )
+        return value
+
+    def create_voice_conversation(
+        self, mode: str, style: str, title: str = ""
+    ) -> str:
+        """Create an opt-in saved voice conversation and return its id."""
+        mode = self._voice_mode(mode)
+        style = self._voice_style(style)
+        if not isinstance(title, str):
+            raise ValueError("title must be text")
+        cleaned_title = title.strip()[:MAX_VOICE_TITLE_LENGTH]
+        conversation_id = uuid.uuid4().hex
+        now = utc_now_iso()
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO voice_conversations (
+                    id, created_at, updated_at, ended_at, mode, style, title,
+                    message_count
+                ) VALUES (?, ?, ?, NULL, ?, ?, ?, 0)
+                """,
+                (conversation_id, now, now, mode, style, cleaned_title),
+            )
+        return conversation_id
+
+    def add_voice_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        *,
+        emotion_primary: str | None = None,
+        emotion_confidence: float | None = None,
+        emotion_source: str | None = None,
+        crisis: bool = False,
+        safety_level: str | None = None,
+        support_message: str | None = None,
+    ) -> int:
+        """Append one user or assistant message to a saved conversation."""
+        if role not in {"user", "assistant"}:
+            raise ValueError("role must be 'user' or 'assistant'")
+        if not isinstance(content, str):
+            raise ValueError("content must be text")
+        text = content.strip()
+        if not text:
+            raise ValueError("content must not be empty")
+        if len(text) > MAX_VOICE_MESSAGE_LENGTH:
+            raise ValueError(
+                f"content must be {MAX_VOICE_MESSAGE_LENGTH} characters or fewer"
+            )
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must not be empty")
+        confidence = (
+            float(emotion_confidence) if emotion_confidence is not None else None
+        )
+        now = utc_now_iso()
+        with self.connect() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM voice_conversations WHERE id = ?",
+                (conversation_id,),
+            ).fetchone()
+            if exists is None:
+                raise ValueError("Voice conversation not found")
+            cursor = connection.execute(
+                """
+                INSERT INTO voice_messages (
+                    conversation_id, role, content, created_at,
+                    emotion_primary, emotion_confidence, emotion_source,
+                    crisis, safety_level, support_message
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    conversation_id,
+                    role,
+                    text,
+                    now,
+                    emotion_primary,
+                    confidence,
+                    emotion_source,
+                    1 if crisis else 0,
+                    safety_level,
+                    support_message,
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE voice_conversations
+                SET message_count = message_count + 1, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, conversation_id),
+            )
+        return int(cursor.lastrowid)
+
+    def finalize_voice_conversation(self, conversation_id: str) -> bool:
+        """Mark a saved voice conversation as ended and refresh its count."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must not be empty")
+        now = utc_now_iso()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE voice_conversations
+                SET ended_at = ?,
+                    updated_at = ?,
+                    message_count = (
+                        SELECT COUNT(*) FROM voice_messages
+                        WHERE conversation_id = ?
+                    )
+                WHERE id = ?
+                """,
+                (now, now, conversation_id, conversation_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_voice_conversation_style(
+        self, conversation_id: str, style: str
+    ) -> bool:
+        style = self._voice_style(style)
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE voice_conversations
+                SET style = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (style, utc_now_iso(), conversation_id),
+            )
+        return cursor.rowcount > 0
+
+    def list_voice_conversations(self, limit: int = 50) -> list[dict]:
+        """List saved voice conversations, newest first."""
+        if not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM voice_conversations
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_voice_conversation(self, conversation_id: str) -> dict | None:
+        """Return one saved voice conversation with its messages."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must not be empty")
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM voice_conversations WHERE id = ?",
+                (conversation_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            messages = connection.execute(
+                """
+                SELECT * FROM voice_messages
+                WHERE conversation_id = ?
+                ORDER BY id
+                """,
+                (conversation_id,),
+            ).fetchall()
+        data = dict(row)
+        data["messages"] = [dict(message) for message in messages]
+        return data
+
+    def delete_voice_conversation(self, conversation_id: str) -> bool:
+        """Delete one saved conversation and its messages."""
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must not be empty")
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM voice_conversations WHERE id = ?",
+                (conversation_id,),
+            )
+        return cursor.rowcount > 0
+
+    def clear_voice_conversations(self) -> int:
+        """Delete every saved voice conversation and return the count removed."""
+        with self.connect() as connection:
+            count = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM voice_conversations"
+                ).fetchone()[0]
+            )
+            connection.execute("DELETE FROM voice_conversations")
+        return count
 
     # ------------------------------------------------------------ user profile
 

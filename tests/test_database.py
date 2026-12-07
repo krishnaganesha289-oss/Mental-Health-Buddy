@@ -28,8 +28,10 @@ def test_initialize_creates_schema_and_sets_version(tmp_path: Path) -> None:
         "wellness_reports",
         "wellness_report_journal_entries",
         "wellness_report_thought_exercises",
+        "voice_conversations",
+        "voice_messages",
     } <= tables
-    assert version == 4
+    assert version == 5
 
 
 def test_initialize_is_idempotent(tmp_path: Path) -> None:
@@ -57,7 +59,7 @@ def test_v3_migration_preserves_existing_records(tmp_path: Path) -> None:
     assert db.get_journal_entries(limit=None)[0]["content"] == "Existing private text"
     assert db.get_thought_reframing_exercises() == []
     with db.connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_add_and_read_moods_with_wellbeing_fields(tmp_path: Path) -> None:
@@ -290,6 +292,7 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
         "thought_reframing": 1,
         "wellness_reports": 1,
         "profile": 1,
+        "voice_conversations": 0,
     }
     assert db.mood_count() == 0
     assert db.journal_count() == 0
@@ -298,3 +301,74 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
     assert db.get_wellness_reports() == []
     assert db.get_user_profile() is None
     assert db.get_consent("memory") is False
+
+
+def test_v4_database_migrates_to_v5_without_data_loss(tmp_path: Path) -> None:
+    db = Database(tmp_path / "v4.db")
+    db.initialize()
+    db.add_mood(7, "keep me", entry_date="2026-12-01")
+    with db.connect() as connection:
+        connection.execute("DROP TABLE voice_messages")
+        connection.execute("DROP TABLE voice_conversations")
+        connection.execute("PRAGMA user_version = 4")
+    db.initialize()
+    with db.connect() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert db.get_moods(limit=None)[0]["note"] == "keep me"
+
+
+def test_app_settings_roundtrip_and_delete(tmp_path: Path) -> None:
+    db = Database(tmp_path / "settings.db")
+    db.initialize()
+    assert db.get_app_setting("voice_speed", "1.0") == "1.0"
+    db.set_app_setting("voice_speed", 1.2)
+    db.set_app_setting("voice_autoplay", False)
+    assert db.get_app_setting("voice_speed") == "1.2"
+    assert db.get_app_setting("voice_autoplay") == "0"
+    assert db.delete_app_setting("voice_speed") is True
+    assert db.get_app_setting("voice_speed") is None
+
+
+def test_voice_conversation_lifecycle(tmp_path: Path) -> None:
+    db = Database(tmp_path / "voice.db")
+    db.initialize()
+    cid = db.create_voice_conversation("companion", "empathetic", "A hard day")
+    assert len(cid) == 32
+    db.add_voice_message(cid, "user", "I feel low", emotion_primary="sadness",
+                         emotion_confidence=0.6, emotion_source="explicit",
+                         safety_level="none")
+    db.add_voice_message(cid, "assistant", "I'm here.", crisis=True,
+                         safety_level="crisis", support_message="support")
+    assert db.finalize_voice_conversation(cid) is True
+    conversation = db.get_voice_conversation(cid)
+    assert conversation["message_count"] == 2
+    assert conversation["ended_at"] is not None
+    assert [m["role"] for m in conversation["messages"]] == ["user", "assistant"]
+    assert conversation["messages"][1]["crisis"] == 1
+    assert db.list_voice_conversations()[0]["id"] == cid
+    assert db.delete_voice_conversation(cid) is True
+    assert db.get_voice_conversation(cid) is None
+
+
+def test_voice_mode_and_style_are_validated(tmp_path: Path) -> None:
+    db = Database(tmp_path / "voice.db")
+    db.initialize()
+    with pytest.raises(ValueError):
+        db.create_voice_conversation("phone", "empathetic")
+    with pytest.raises(ValueError):
+        db.create_voice_conversation("companion", "")
+    cid = db.create_voice_conversation("walk_talk", "coach")
+    assert db.update_voice_conversation_style(cid, "guide") is True
+    assert db.get_voice_conversation(cid)["style"] == "guide"
+
+
+def test_clear_all_user_data_includes_voice(tmp_path: Path) -> None:
+    db = Database(tmp_path / "voice.db")
+    db.initialize()
+    cid = db.create_voice_conversation("companion", "empathetic")
+    db.add_voice_message(cid, "user", "hello")
+    counts = db.clear_all_user_data()
+    assert counts["voice_conversations"] == 1
+    assert db.list_voice_conversations() == []
+    with db.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM voice_messages").fetchone()[0] == 0
