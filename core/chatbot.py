@@ -35,13 +35,49 @@ SYSTEM_PROMPT = (
     "encourage them to contact a qualified professional or a local helpline, "
     "and make clear you cannot provide emergency help.\n\n"
     "You may receive user-confirmed preferences (name, interests, goals, style), "
-    "a text-based emotion estimate, recent mood check-in summaries, and "
+    "a text-only feeling estimate, recent mood check-in summaries, and "
     "user-approved memories. Treat these as uncertain or user-reported signals, "
     "never as facts or a diagnosis. Use preferences only when relevant (for example, "
     "suggest a calming activity that fits their interests) and never repeat them "
     "mechanically. Never invent preferences or sensitive personal attributes. "
     "Respect the user's preferred communication style and language when provided."
 )
+
+
+VOICE_STYLES: dict[str, dict[str, str]] = {
+    "empathetic": {
+        "label": "Empathetic Listener",
+        "prompt": (
+            "Voice style: Empathetic Listener. Be patient, warm, and "
+            "validating. Reflect the feeling in their words, then ask at most "
+            "one gentle question. Keep replies two to four sentences. Never "
+            "diagnose, never pretend to have human feelings or experiences, "
+            "and never use generic motivational lines. Safety, privacy, and "
+            "honesty rules always win over this style."
+        ),
+    },
+    "guide": {
+        "label": "Gentle Guide",
+        "prompt": (
+            "Voice style: Gentle Guide. Be calm, structured, and practical. "
+            "Offer one small, optional next step and ask at most one question. "
+            "Keep replies two to four sentences. Never diagnose, never "
+            "lecture, and never use generic motivational lines. Safety, "
+            "privacy, and honesty rules always win over this style."
+        ),
+    },
+    "coach": {
+        "label": "Stoic Coach",
+        "prompt": (
+            "Voice style: Stoic Coach. Be direct, realistic, and constructive "
+            "without harshness. Name what is within their control and suggest "
+            "one concrete next step. Keep replies two to four sentences. Never "
+            "diagnose, never dismiss distress, and never use generic "
+            "motivational lines. Safety, privacy, and honesty rules always win "
+            "over this style."
+        ),
+    },
+}
 
 
 class ChatbotError(RuntimeError):
@@ -73,11 +109,18 @@ class Chatbot:
         *,
         context: str | None = None,
         safety_note: str | None = None,
+        style: str | None = None,
+        emotion_note: str | None = None,
     ) -> list[dict[str, str]]:
         """Build the Ollama message list with bounded history and context."""
         messages: list[dict[str, str]] = [
             {"role": "system", "content": SYSTEM_PROMPT}
         ]
+        if style is not None:
+            selected = VOICE_STYLES.get(style)
+            if selected is None:
+                raise ValueError(f"Unknown voice style: {style}")
+            messages.append({"role": "system", "content": selected["prompt"]})
         approved = (context or "").strip()
         if approved:
             messages.append(
@@ -91,6 +134,18 @@ class Chatbot:
                         "the user consented) saved memories - never private journal "
                         "text. These are self-reported signals, not clinical data.\n\n"
                         + approved
+                    ),
+                }
+            )
+        note = (emotion_note or "").strip()
+        if note:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "Text-based emotion estimate (uncertain, not a "
+                        f"diagnosis): {note}. Use it only to inform tone; do "
+                        "not name it as a fact."
                     ),
                 }
             )
@@ -111,6 +166,7 @@ class Chatbot:
         *,
         context: str | None = None,
         emotion: EmotionResult | None = None,
+        style: str | None = None,
     ) -> ChatResponse:
         """Screen for crisis, then ask the configured local model for a reply."""
         message = user_text.strip()
@@ -125,6 +181,9 @@ class Chatbot:
                 safety=assessment,
                 support_message=crisis_response(),
             )
+
+        if style is not None and style not in VOICE_STYLES:
+            raise ValueError(f"Unknown voice style: {style}")
 
         if emotion is None:
             try:
@@ -144,6 +203,10 @@ class Chatbot:
                     history,
                     context=context,
                     safety_note=assessment.safety_note or None,
+                    style=style,
+                    emotion_note=(
+                        emotion.primary if style is not None and emotion else None
+                    ),
                 )
             )
         except OllamaModelNotFoundError as exc:

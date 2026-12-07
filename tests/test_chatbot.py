@@ -143,3 +143,40 @@ def test_crisis_skips_emotion_and_context_work() -> None:
     assert response.emotion is None
     assert response.safety is not None and response.safety.level == "crisis"
     assert client.calls == []
+
+
+def test_style_adds_a_subordinate_system_message():
+    client = FakeClient()
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+    bot.respond("I feel stuck", style="guide")
+    messages = client.calls[0]
+    assert messages[0]["content"] == SYSTEM_PROMPT
+    assert "Gentle Guide" in messages[1]["content"]
+    assert "never" in messages[1]["content"].lower()
+    assert messages[-1]["role"] == "user"
+
+
+def test_emotion_note_only_appears_with_style_and_is_uncertain():
+    client = FakeClient()
+    bot = Chatbot(client, Settings())  # type: ignore[arg-type]
+    bot.respond("I feel very anxious", style="empathetic")
+    joined = "\n".join(m["content"] for m in client.calls[0] if m["role"] == "system")
+    assert "uncertain" in joined.lower()
+    assert "not a diagnosis" in joined.lower()
+
+    client2 = FakeClient()
+    Chatbot(client2, Settings()).respond("I feel very anxious")  # type: ignore[arg-type]
+    joined2 = "\n".join(m["content"] for m in client2.calls[0] if m["role"] == "system")
+    assert "text-based emotion estimate" not in joined2.lower()
+
+
+def test_style_cannot_change_the_crisis_path():
+    client = FakeClient()
+    response = Chatbot(client, Settings()).respond("I want to kill myself", style="coach")  # type: ignore[arg-type]
+    assert response.crisis is True
+    assert client.calls == []
+
+
+def test_unknown_style_is_rejected():
+    with pytest.raises(ValueError):
+        Chatbot(FakeClient(), Settings()).respond("hello", style="motivational")  # type: ignore[arg-type]
