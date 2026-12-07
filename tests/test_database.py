@@ -23,7 +23,13 @@ def test_initialize_creates_schema_and_sets_version(tmp_path: Path) -> None:
         }
         version = connection.execute("PRAGMA user_version").fetchone()[0]
     assert {"moods", "journal_entries", "memories", "consent_settings", "app_settings"} <= tables
-    assert version == 3
+    assert {
+        "thought_reframing_exercises",
+        "wellness_reports",
+        "wellness_report_journal_entries",
+        "wellness_report_thought_exercises",
+    } <= tables
+    assert version == 4
 
 
 def test_initialize_is_idempotent(tmp_path: Path) -> None:
@@ -31,6 +37,27 @@ def test_initialize_is_idempotent(tmp_path: Path) -> None:
     db.initialize()
     db.initialize()
     assert db.mood_count() == 0
+
+
+def test_v3_migration_preserves_existing_records(tmp_path: Path) -> None:
+    db = Database(tmp_path / "v3.db")
+    db.initialize()
+    db.add_mood(7, "pre-migration note", entry_date="2026-11-30")
+    db.add_journal_entry("2026-11-30", "Existing", "Existing private text")
+    with db.connect() as connection:
+        connection.execute("DROP TABLE wellness_report_journal_entries")
+        connection.execute("DROP TABLE wellness_report_thought_exercises")
+        connection.execute("DROP TABLE wellness_reports")
+        connection.execute("DROP TABLE thought_reframing_exercises")
+        connection.execute("PRAGMA user_version = 3")
+
+    db.initialize()
+
+    assert db.get_moods(limit=None)[0]["note"] == "pre-migration note"
+    assert db.get_journal_entries(limit=None)[0]["content"] == "Existing private text"
+    assert db.get_thought_reframing_exercises() == []
+    with db.connect() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_add_and_read_moods_with_wellbeing_fields(tmp_path: Path) -> None:
@@ -235,11 +262,39 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
     db.add_journal_entry("2026-12-01", "title", "private body")
     db.set_consent("memory", True)
     db.add_memory("likes tea")
+    exercise_id = db.add_thought_reframing(
+        "A difficult moment",
+        "I cannot handle this",
+        "anxiety",
+        7,
+        "I felt overwhelmed",
+        "I have managed before",
+        ["catastrophizing"],
+        "This feels hard, and I can take one step.",
+    )
+    db.create_wellness_report(
+        "2026-12-01",
+        "2099-12-31",
+        "A brief summary.",
+        selected_journal_ids=[1],
+        selected_exercise_ids=[exercise_id],
+    )
+    db.upsert_user_profile({"display_name": "Alex", "interests": ["music"]})
 
     result = db.clear_all_user_data()
 
-    assert result == {"moods": 1, "journal": 1, "memories": 1}
+    assert result == {
+        "moods": 1,
+        "journal": 1,
+        "memories": 1,
+        "thought_reframing": 1,
+        "wellness_reports": 1,
+        "profile": 1,
+    }
     assert db.mood_count() == 0
     assert db.journal_count() == 0
     assert db.memory_count() == 0
+    assert db.get_thought_reframing_exercises() == []
+    assert db.get_wellness_reports() == []
+    assert db.get_user_profile() is None
     assert db.get_consent("memory") is False

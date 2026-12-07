@@ -5,6 +5,8 @@ from __future__ import annotations
 import streamlit as st
 
 from core.ollama_client import OllamaError
+from modules.speech_to_text import stt_status
+from modules.text_to_speech import tts_status
 from utils.app_state import get_chatbot, get_database, get_settings
 from utils.ui import safety_banner
 
@@ -39,21 +41,46 @@ with st.container(border=True):
     st.subheader("Ollama connection", icon=":material/wifi:")
     st.caption("Checks the local Ollama server and confirms the configured model is installed.")
     if st.button("Check connection", icon=":material/wifi:", width="content"):
+        import time
+        started = time.perf_counter()
         try:
             client = get_chatbot().client
             models = client.list_model_names()
             client.ensure_model()
+            elapsed = (time.perf_counter() - started) * 1000
         except OllamaError as exc:
             st.error(str(exc), icon=":material/error:")
+            st.caption("Make sure Ollama is running and the model is pulled (e.g. ollama pull llama3.2:3b).")
         else:
             st.success(
-                f"Connected to Ollama. '{settings.ollama_model}' is available.",
+                f"Connected to Ollama. '{settings.ollama_model}' is available. ({elapsed:.0f} ms)",
                 icon=":material/check:",
             )
             st.caption("Installed models: " + ", ".join(models))
+    st.caption("If Ollama is not running, start it with ollama serve in a terminal.")
 
 safety_banner()
 
+
+with st.container(border=True):
+    st.subheader("Voice features", icon=":material/record_voice_over:")
+    stt = stt_status()
+    tts = tts_status()
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Speech-to-text (local)**")
+        st.write(f"Available: {'Yes' if stt['available'] else 'No'}")
+        st.write(f"Engine: {stt['engine']}")
+        st.write(f"Model: {stt['model']}")
+        st.caption(stt['note'])
+    with c2:
+        st.markdown("**Text-to-speech (local)**")
+        st.write(f"Available: {'Yes' if tts['available'] else 'No'}")
+        st.write(f"Engine: {tts['engine']}")
+        if tts.get('voices'):
+            st.caption(f"Voices detected: {len(tts['voices'])}")
+        st.caption(tts['note'])
+    st.caption("Voice recordings are used for transcription only and are not saved by default.")
 with st.container(border=True):
     st.subheader("Privacy and data", icon=":material/shield_lock:")
     st.markdown(

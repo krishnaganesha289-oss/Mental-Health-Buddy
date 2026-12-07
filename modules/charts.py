@@ -10,11 +10,14 @@ from __future__ import annotations
 from typing import Iterable, Mapping
 
 import plotly.graph_objects as go
+import pandas as pd
 
 from modules.analytics import (
     checkin_frame,
     daily_summary,
     emotion_distribution,
+    mood_band_summary,
+    mood_calendar_month,
     monthly_summary,
     sleep_mood_correlation,
     stress_trend,
@@ -155,6 +158,111 @@ def monthly_mood_bar(entries: Iterable[Mapping[str, object]]) -> go.Figure:
     return _mood_bar(entries, "month", "A month of check-ins will appear here")
 
 
+def mood_trend(
+    entries: Iterable[Mapping[str, object]], period: str = "daily"
+) -> go.Figure:
+    """Interactive mood trend at daily, weekly, or monthly resolution."""
+    if period == "daily":
+        return mood_line(entries)
+    if period == "weekly":
+        return weekly_mood_bar(entries)
+    if period == "monthly":
+        return monthly_mood_bar(entries)
+    raise ValueError("period must be 'daily', 'weekly', or 'monthly'")
+
+
+def mood_band_chart(
+    entries: Iterable[Mapping[str, object]], period: str = "D"
+) -> go.Figure:
+    """Show counts of recorded mood scores in transparent low, middle, and high bands."""
+    summary = mood_band_summary(entries, period=period)
+    if summary.empty or not summary[["difficult", "neutral", "positive"]].to_numpy().any():
+        return empty_figure("No mood scores in this range")
+    figure = go.Figure()
+    colors = {"difficult": CLAY, "neutral": SAND, "positive": ACCENT_SOFT}
+    for band in ("difficult", "neutral", "positive"):
+        figure.add_trace(
+            go.Bar(
+                x=summary["period"],
+                y=summary[band],
+                name=band.title(),
+                marker={"color": colors[band]},
+                hovertemplate=(
+                    "%{x}<br>" + band.title() + ": %{y} check-in(s)<extra></extra>"
+                ),
+            )
+        )
+    figure.update_layout(**_layout(290))
+    figure.update_layout(barmode="stack", showlegend=True)
+    figure.update_yaxes(title_text="Recorded check-ins", rangemode="tozero")
+    return figure
+
+
+def mood_calendar(
+    entries: Iterable[Mapping[str, object]], year: int, month: int
+) -> go.Figure:
+    """Render a month heatmap with empty cells for dates without check-ins."""
+    frame = mood_calendar_month(entries, year, month)
+    weeks = sorted(frame["week"].unique())
+    weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    z_values: list[list[float | None]] = []
+    labels: list[list[str]] = []
+    dates: list[list[str]] = []
+    for week in weeks:
+        week_frame = frame[frame["week"] == week].sort_values("weekday")
+        z_values.append(
+            [None if pd.isna(value) else float(value) for value in week_frame["mood"]]
+        )
+        labels.append(
+            [str(int(day)) if pd.notna(day) else "" for day in week_frame["day"]]
+        )
+        dates.append(
+            [str(value) if value else "" for value in week_frame["entry_date"]]
+        )
+
+    figure = go.Figure(
+        go.Heatmap(
+            x=weekdays,
+            y=[f"Week {week}" for week in weeks],
+            z=z_values,
+            text=labels,
+            customdata=dates,
+            texttemplate="%{text}",
+            hoverongaps=False,
+            xgap=4,
+            ygap=4,
+            zmin=1,
+            zmax=10,
+            colorscale=[
+                [0.0, CLAY],
+                [0.45, "#E4D7B5"],
+                [1.0, ACCENT],
+            ],
+            colorbar={
+                "title": {"text": "Mood"},
+                "tickvals": [1, 5, 10],
+                "ticktext": ["1 low", "5 middle", "10 high"],
+            },
+            hovertemplate="%{customdata}<br>Mood %{z:.1f}/10<extra></extra>",
+        )
+    )
+    figure.update_layout(**_layout(max(260, 55 * len(weeks))))
+    figure.update_layout(margin={"l": 60, "r": 30, "t": 12, "b": 30})
+    figure.update_yaxes(autorange="reversed", showgrid=False, ticks="")
+    figure.update_xaxes(side="top", showgrid=False, ticks="")
+    if not any(value is not None for row in z_values for value in row):
+        figure.add_annotation(
+            text="No check-ins recorded in this month",
+            x=0.5,
+            y=0.45,
+            xref="paper",
+            yref="paper",
+            showarrow=False,
+            font={"size": 13, "color": "rgba(34,49,58,0.62)"},
+        )
+    return figure
+
+
 def emotion_donut(entries: Iterable[Mapping[str, object]]) -> go.Figure:
     """Share of user-selected emotion tags."""
     counts = emotion_distribution(entries)
@@ -268,4 +376,34 @@ def sleep_mood_scatter(entries: Iterable[Mapping[str, object]]) -> go.Figure:
         ]
     figure.update_layout(**layout)
     figure.update_xaxes(dtick=1, range=[0, 12.5])
+    return figure
+
+
+def stress_mood_scatter(entries: Iterable[Mapping[str, object]]) -> go.Figure:
+    """Compare separately recorded stress and mood ratings without causal claims."""
+    frame = checkin_frame(entries).dropna(subset=["stress", "mood"])
+    if frame.empty:
+        return empty_figure("Add stress ratings to compare them with mood")
+    figure = go.Figure(
+        go.Scatter(
+            x=frame["stress"],
+            y=frame["mood"],
+            mode="markers",
+            marker={
+                "size": 11,
+                "color": CLAY,
+                "opacity": 0.75,
+                "line": {"width": 1, "color": "#FFFFFF"},
+            },
+            text=frame["entry_date"].dt.strftime("%Y-%m-%d"),
+            hovertemplate="%{text}<br>Stress %{x:.0f}/10 · mood %{y:.0f}/10<extra></extra>",
+            name="Check-ins",
+        )
+    )
+    layout = _layout(300, y_range=[0, 10.5])
+    layout["xaxis"]["title"] = {"text": "Stress (1–10)", "font": {"size": 12}}
+    layout["yaxis"]["title"] = {"text": "Mood (1–10)", "font": {"size": 12}}
+    layout["margin"] = {"l": 44, "r": 20, "t": 24, "b": 40}
+    figure.update_layout(**layout)
+    figure.update_xaxes(dtick=2, range=[0, 10.5])
     return figure

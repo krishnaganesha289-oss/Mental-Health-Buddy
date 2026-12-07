@@ -15,12 +15,14 @@ st.set_page_config(
 )
 
 from utils.app_state import get_database, get_settings  # noqa: E402
+from modules.profile import get_profile  # noqa: E402
 
 # Conversation lives only in this browser session; no raw chat is persisted.
 st.session_state.setdefault("messages", [])
 
 settings = get_settings()
-get_database()  # initialize local SQLite schema on first run
+db = get_database()  # initialize local SQLite schema on first run
+profile = get_profile(db)
 
 with st.sidebar:
     st.markdown("### Mental Health Buddy")
@@ -82,6 +84,12 @@ pages = [
         title="Memories",
         icon=":material/bookmarks:",
         help="Review and control user-approved memories",
+    ),
+    st.Page(
+        "app_pages/profile.py",
+        title="Profile",
+        icon=":material/person:",
+        help="Personal preferences used for personalization",
     ),
     st.Page(
         "app_pages/settings.py",

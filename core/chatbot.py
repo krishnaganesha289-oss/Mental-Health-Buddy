@@ -34,10 +34,13 @@ SYSTEM_PROMPT = (
     "that things will get better. If they describe severe distress or danger, "
     "encourage them to contact a qualified professional or a local helpline, "
     "and make clear you cannot provide emergency help.\n\n"
-    "You may receive a text-based emotion estimate and the person's own recent "
-    "mood check-in summary. Treat these as uncertain signals, never as facts or "
-    "a diagnosis. You may also receive user-approved memories; use them only to "
-    "support continuity, never recite them mechanically."
+    "You may receive user-confirmed preferences (name, interests, goals, style), "
+    "a text-based emotion estimate, recent mood check-in summaries, and "
+    "user-approved memories. Treat these as uncertain or user-reported signals, "
+    "never as facts or a diagnosis. Use preferences only when relevant (for example, "
+    "suggest a calming activity that fits their interests) and never repeat them "
+    "mechanically. Never invent preferences or sensitive personal attributes. "
+    "Respect the user's preferred communication style and language when provided."
 )
 
 
@@ -83,10 +86,11 @@ class Chatbot:
                     "content": (
                         "User-approved personalisation context. Use it only to "
                         "inform continuity and tone; do not recite it, overstate "
-                        "it, or treat it as a diagnosis. It contains aggregate "
-                        "mood signals and, only if the user consented, saved "
-                        "memories — never private journal text. These are "
-                        "self-reported signals, not clinical data.\n\n" + approved
+                        "it, or treat it as a diagnosis. It may contain confirmed "
+                        "profile preferences, aggregate mood signals, and (only if "
+                        "the user consented) saved memories - never private journal "
+                        "text. These are self-reported signals, not clinical data.\n\n"
+                        + approved
                     ),
                 }
             )

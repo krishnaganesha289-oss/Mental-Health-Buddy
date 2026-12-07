@@ -1,4 +1,4 @@
-"""SQLite storage for mood check-ins, journal entries, memories and consent.
+"""SQLite storage for check-ins, journal entries, thoughts, reports, and consent.
 
 Phase 2 keeps a single local user database. All queries are parameterised.
 Legacy Phase 1 databases (mood score 1–5) are migrated in place without data
@@ -22,10 +22,11 @@ from utils.helpers import (
     validate_sleep_hours,
 )
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_CATEGORY = "general"
 MAX_MEMORY_LENGTH = 1000
 MAX_EMOTION_TAGS = 20
+MAX_THOUGHT_TEXT_LENGTH = 4000
 
 
 def _normalise_emotions(emotions: Iterable[str] | str | None) -> str:
@@ -59,6 +60,19 @@ def _parse_emotions(value: object) -> list[str]:
     if not isinstance(parsed, list):
         return []
     return [str(tag) for tag in parsed if isinstance(tag, str)]
+
+
+def _validate_text(value: str, label: str, *, required: bool = False) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be text")
+    cleaned = value.strip()
+    if required and not cleaned:
+        raise ValueError(f"{label} must not be empty")
+    if len(cleaned) > MAX_THOUGHT_TEXT_LENGTH:
+        raise ValueError(
+            f"{label} must be {MAX_THOUGHT_TEXT_LENGTH} characters or fewer"
+        )
+    return cleaned
 
 
 class Database:
@@ -132,6 +146,87 @@ class Database:
             )
             self._migrate_or_create_moods(connection)
             connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS thought_reframing_exercises (
+                    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at            TEXT NOT NULL,
+                    updated_at            TEXT NOT NULL,
+                    situation             TEXT NOT NULL,
+                    automatic_thought     TEXT NOT NULL,
+                    emotion               TEXT NOT NULL,
+                    emotion_intensity     INTEGER NOT NULL
+                        CHECK (emotion_intensity BETWEEN 1 AND 10),
+                    evidence_for          TEXT NOT NULL DEFAULT '',
+                    evidence_against      TEXT NOT NULL DEFAULT '',
+                    thinking_patterns     TEXT NOT NULL DEFAULT '[]',
+                    alternative_perspective TEXT NOT NULL,
+                    reflection_useful     TEXT
+                        CHECK (reflection_useful IN ('yes', 'somewhat', 'no')
+                            OR reflection_useful IS NULL),
+                    reflection            TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS wellness_reports (
+                    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at          TEXT NOT NULL,
+                    start_date          TEXT NOT NULL,
+                    end_date            TEXT NOT NULL,
+                    ai_summary          TEXT,
+                    personal_reflection TEXT NOT NULL DEFAULT '',
+                    coping_strategies   TEXT NOT NULL DEFAULT '[]',
+                    CHECK (start_date <= end_date)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS wellness_report_journal_entries (
+                    report_id        INTEGER NOT NULL
+                        REFERENCES wellness_reports(id) ON DELETE CASCADE,
+                    journal_entry_id INTEGER NOT NULL
+                        REFERENCES journal_entries(id) ON DELETE CASCADE,
+                    PRIMARY KEY (report_id, journal_entry_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS wellness_report_thought_exercises (
+                    report_id        INTEGER NOT NULL
+                        REFERENCES wellness_reports(id) ON DELETE CASCADE,
+                    exercise_id      INTEGER NOT NULL
+                        REFERENCES thought_reframing_exercises(id) ON DELETE CASCADE,
+                    PRIMARY KEY (report_id, exercise_id)
+                )
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_profile (
+                    id                  INTEGER PRIMARY KEY CHECK (id = 1),
+                    display_name        TEXT NOT NULL DEFAULT '',
+                    preferred_language  TEXT NOT NULL DEFAULT 'English',
+                    communication_style TEXT NOT NULL DEFAULT 'Gentle and supportive',
+                    encouragement_style TEXT NOT NULL DEFAULT 'Warm and practical',
+                    interests           TEXT NOT NULL DEFAULT '[]',
+                    hobbies             TEXT NOT NULL DEFAULT '[]',
+                    goals               TEXT NOT NULL DEFAULT '[]',
+                    favorite_activities TEXT NOT NULL DEFAULT '[]',
+                    topics_enjoy        TEXT NOT NULL DEFAULT '[]',
+                    wellness_goals      TEXT NOT NULL DEFAULT '[]',
+                    dislikes            TEXT NOT NULL DEFAULT '[]',
+                    bio                 TEXT NOT NULL DEFAULT '',
+                    onboarding_complete INTEGER NOT NULL DEFAULT 0,
+                    created_at          TEXT NOT NULL,
+                    updated_at          TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_moods_entry_date "
                 "ON moods(entry_date)"
             )
@@ -145,6 +240,14 @@ class Database:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_created_at "
                 "ON memories(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_thought_reframing_created_at "
+                "ON thought_reframing_exercises(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_wellness_reports_created_at "
+                "ON wellness_reports(created_at)"
             )
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -361,13 +464,13 @@ class Database:
 
     def get_moods(
         self,
-        limit: int = 100,
+        limit: int | None = 100,
         *,
         since: str | None = None,
         until: str | None = None,
     ) -> list[dict[str, object]]:
         """Return recent mood entries, newest first, optionally date-filtered."""
-        if limit < 1:
+        if limit is not None and limit < 1:
             raise ValueError("limit must be at least one")
         clauses: list[str] = []
         params: list[object] = []
@@ -378,11 +481,14 @@ class Database:
             clauses.append("entry_date <= ?")
             params.append(validate_entry_date(until))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(limit)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ?"
+            params.append(limit)
         with self.connect() as connection:
             rows = connection.execute(
                 f"SELECT * FROM moods {where} "
-                "ORDER BY entry_date DESC, created_at DESC, id DESC LIMIT ?",
+                f"ORDER BY entry_date DESC, created_at DESC, id DESC{limit_sql}",
                 params,
             ).fetchall()
         return [self._mood_row(row) for row in rows]
@@ -480,14 +586,14 @@ class Database:
 
     def get_journal_entries(
         self,
-        limit: int = 100,
+        limit: int | None = 100,
         *,
         search: str | None = None,
         since: str | None = None,
         until: str | None = None,
     ) -> list[dict[str, object]]:
         """Return journal entries, newest first, with optional search/date filters."""
-        if limit < 1:
+        if limit is not None and limit < 1:
             raise ValueError("limit must be at least one")
         clauses: list[str] = []
         params: list[object] = []
@@ -502,11 +608,14 @@ class Database:
             pattern = f"%{search.strip()}%"
             params.extend([pattern, pattern])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(limit)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ?"
+            params.append(limit)
         with self.connect() as connection:
             rows = connection.execute(
                 f"SELECT * FROM journal_entries {where} "
-                "ORDER BY entry_date DESC, created_at DESC, id DESC LIMIT ?",
+                f"ORDER BY entry_date DESC, created_at DESC, id DESC{limit_sql}",
                 params,
             ).fetchall()
         return [self._journal_row(row) for row in rows]
@@ -526,6 +635,353 @@ class Database:
                 "SELECT COUNT(*) AS total FROM journal_entries"
             ).fetchone()
         return int(row["total"]) if row else 0
+
+    # ------------------------------------------------------- thought reframing
+
+    @staticmethod
+    def _thought_row(row: sqlite3.Row) -> dict[str, object]:
+        exercise = dict(row)
+        exercise["thinking_patterns"] = _parse_emotions(
+            exercise.get("thinking_patterns")
+        )
+        return exercise
+
+    def add_thought_reframing(
+        self,
+        situation: str,
+        automatic_thought: str,
+        emotion: str,
+        emotion_intensity: int,
+        evidence_for: str,
+        evidence_against: str,
+        thinking_patterns: Iterable[str] | None,
+        alternative_perspective: str,
+        reflection_useful: str | None = None,
+        reflection: str = "",
+    ) -> int:
+        """Store a completed thought-reframing exercise."""
+        self._validate_thought_fields(
+            situation,
+            automatic_thought,
+            emotion,
+            emotion_intensity,
+            evidence_for,
+            evidence_against,
+            thinking_patterns,
+            alternative_perspective,
+            reflection_useful,
+            reflection,
+        )
+        now = utc_now_iso()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO thought_reframing_exercises (
+                    created_at, updated_at, situation, automatic_thought, emotion,
+                    emotion_intensity, evidence_for, evidence_against,
+                    thinking_patterns, alternative_perspective, reflection_useful,
+                    reflection
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    now,
+                    situation.strip(),
+                    automatic_thought.strip(),
+                    emotion.strip(),
+                    emotion_intensity,
+                    evidence_for.strip(),
+                    evidence_against.strip(),
+                    _normalise_emotions(thinking_patterns),
+                    alternative_perspective.strip(),
+                    reflection_useful,
+                    reflection.strip(),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def update_thought_reframing(
+        self,
+        exercise_id: int,
+        situation: str,
+        automatic_thought: str,
+        emotion: str,
+        emotion_intensity: int,
+        evidence_for: str,
+        evidence_against: str,
+        thinking_patterns: Iterable[str] | None,
+        alternative_perspective: str,
+        reflection_useful: str | None = None,
+        reflection: str = "",
+    ) -> bool:
+        """Edit a completed exercise without changing its original timestamp."""
+        self._validate_thought_fields(
+            situation,
+            automatic_thought,
+            emotion,
+            emotion_intensity,
+            evidence_for,
+            evidence_against,
+            thinking_patterns,
+            alternative_perspective,
+            reflection_useful,
+            reflection,
+        )
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE thought_reframing_exercises
+                SET updated_at = ?, situation = ?, automatic_thought = ?,
+                    emotion = ?, emotion_intensity = ?, evidence_for = ?,
+                    evidence_against = ?, thinking_patterns = ?,
+                    alternative_perspective = ?, reflection_useful = ?,
+                    reflection = ?
+                WHERE id = ?
+                """,
+                (
+                    utc_now_iso(),
+                    situation.strip(),
+                    automatic_thought.strip(),
+                    emotion.strip(),
+                    emotion_intensity,
+                    evidence_for.strip(),
+                    evidence_against.strip(),
+                    _normalise_emotions(thinking_patterns),
+                    alternative_perspective.strip(),
+                    reflection_useful,
+                    reflection.strip(),
+                    exercise_id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _validate_thought_fields(
+        situation: str,
+        automatic_thought: str,
+        emotion: str,
+        emotion_intensity: int,
+        evidence_for: str,
+        evidence_against: str,
+        thinking_patterns: Iterable[str] | None,
+        alternative_perspective: str,
+        reflection_useful: str | None,
+        reflection: str,
+    ) -> None:
+        _validate_text(situation, "Situation", required=True)
+        _validate_text(automatic_thought, "Automatic thought", required=True)
+        _validate_text(emotion, "Emotion", required=True)
+        if (
+            not isinstance(emotion_intensity, int)
+            or isinstance(emotion_intensity, bool)
+            or not 1 <= emotion_intensity <= 10
+        ):
+            raise ValueError("Emotion intensity must be an integer between 1 and 10")
+        _validate_text(evidence_for, "Supporting evidence")
+        _validate_text(evidence_against, "Challenging evidence")
+        _validate_text(alternative_perspective, "Alternative perspective", required=True)
+        _validate_text(reflection, "Reflection")
+        if reflection_useful not in {None, "yes", "somewhat", "no"}:
+            raise ValueError("Reflection usefulness must be yes, somewhat, no, or unanswered")
+        _normalise_emotions(thinking_patterns)
+
+    def get_thought_reframing(
+        self, exercise_id: int
+    ) -> dict[str, object] | None:
+        """Return one completed exercise."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM thought_reframing_exercises WHERE id = ?",
+                (exercise_id,),
+            ).fetchone()
+        return self._thought_row(row) if row else None
+
+    def get_thought_reframing_exercises(
+        self,
+        limit: int | None = 100,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> list[dict[str, object]]:
+        """Return saved exercises, optionally filtered by creation date."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be at least one")
+        clauses: list[str] = []
+        params: list[object] = []
+        if since is not None:
+            clauses.append("substr(created_at, 1, 10) >= ?")
+            params.append(validate_entry_date(since))
+        if until is not None:
+            clauses.append("substr(created_at, 1, 10) <= ?")
+            params.append(validate_entry_date(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ?"
+            params.append(limit)
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM thought_reframing_exercises "
+                f"{where} ORDER BY created_at DESC, id DESC{limit_sql}",
+                params,
+            ).fetchall()
+        return [self._thought_row(row) for row in rows]
+
+    def delete_thought_reframing(self, exercise_id: int) -> bool:
+        """Delete one exercise."""
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM thought_reframing_exercises WHERE id = ?",
+                (exercise_id,),
+            )
+            return cursor.rowcount > 0
+
+    # ---------------------------------------------------------- wellness reports
+
+    def create_wellness_report(
+        self,
+        start_date: str,
+        end_date: str,
+        ai_summary: str | None,
+        *,
+        selected_journal_ids: Iterable[int] = (),
+        selected_exercise_ids: Iterable[int] = (),
+        personal_reflection: str = "",
+        coping_strategies: Iterable[str] = (),
+    ) -> int:
+        """Persist report metadata and explicit user-selected content references."""
+        start = validate_entry_date(start_date)
+        end = validate_entry_date(end_date)
+        if start > end:
+            raise ValueError("Report start date must be on or before its end date")
+        journals = self._validated_ids(selected_journal_ids, "Journal entry")
+        exercises = self._validated_ids(selected_exercise_ids, "Thought exercise")
+        reflection_text = _validate_text(personal_reflection, "Personal reflection")
+        strategies = _normalise_emotions(coping_strategies)
+        summary = None if ai_summary is None else _validate_text(ai_summary, "AI summary")
+
+        with self.connect() as connection:
+            self._validate_selected_ids(
+                connection, "journal_entries", journals, "entry_date", start, end
+            )
+            self._validate_selected_ids(
+                connection,
+                "thought_reframing_exercises",
+                exercises,
+                "substr(created_at, 1, 10)",
+                start,
+                end,
+            )
+            cursor = connection.execute(
+                """
+                INSERT INTO wellness_reports (
+                    created_at, start_date, end_date, ai_summary,
+                    personal_reflection, coping_strategies
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    start,
+                    end,
+                    summary,
+                    reflection_text,
+                    strategies,
+                ),
+            )
+            report_id = int(cursor.lastrowid)
+            connection.executemany(
+                "INSERT INTO wellness_report_journal_entries "
+                "(report_id, journal_entry_id) VALUES (?, ?)",
+                [(report_id, entry_id) for entry_id in journals],
+            )
+            connection.executemany(
+                "INSERT INTO wellness_report_thought_exercises "
+                "(report_id, exercise_id) VALUES (?, ?)",
+                [(report_id, exercise_id) for exercise_id in exercises],
+            )
+            return report_id
+
+    @staticmethod
+    def _validated_ids(values: Iterable[int], label: str) -> list[int]:
+        identifiers: list[int] = []
+        for value in values:
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{label} identifiers must be positive integers")
+            if value not in identifiers:
+                identifiers.append(value)
+        return identifiers
+
+    @staticmethod
+    def _validate_selected_ids(
+        connection: sqlite3.Connection,
+        table: str,
+        ids: list[int],
+        date_column: str,
+        start: str,
+        end: str,
+    ) -> None:
+        if not ids:
+            return
+        placeholders = ", ".join("?" for _ in ids)
+        rows = connection.execute(
+            f"SELECT id FROM {table} WHERE id IN ({placeholders}) "
+            f"AND {date_column} BETWEEN ? AND ?",
+            [*ids, start, end],
+        ).fetchall()
+        if {int(row["id"]) for row in rows} != set(ids):
+            raise ValueError(
+                "Selected report content must exist and fall within the report date range"
+            )
+
+    def get_wellness_report(self, report_id: int) -> dict[str, object] | None:
+        """Return report metadata and IDs of the content the user selected."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM wellness_reports WHERE id = ?", (report_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            journal_rows = connection.execute(
+                "SELECT journal_entry_id FROM wellness_report_journal_entries "
+                "WHERE report_id = ? ORDER BY journal_entry_id",
+                (report_id,),
+            ).fetchall()
+            exercise_rows = connection.execute(
+                "SELECT exercise_id FROM wellness_report_thought_exercises "
+                "WHERE report_id = ? ORDER BY exercise_id",
+                (report_id,),
+            ).fetchall()
+        report = dict(row)
+        report["coping_strategies"] = _parse_emotions(report["coping_strategies"])
+        report["selected_journal_ids"] = [
+            int(item["journal_entry_id"]) for item in journal_rows
+        ]
+        report["selected_exercise_ids"] = [
+            int(item["exercise_id"]) for item in exercise_rows
+        ]
+        return report
+
+    def get_wellness_reports(self) -> list[dict[str, object]]:
+        """Return saved report metadata, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM wellness_reports ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+        return [
+            {
+                **dict(row),
+                "coping_strategies": _parse_emotions(row["coping_strategies"]),
+            }
+            for row in rows
+        ]
+
+    def delete_wellness_report(self, report_id: int) -> bool:
+        """Delete report metadata and its selected-content links."""
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM wellness_reports WHERE id = ?", (report_id,)
+            )
+            return cursor.rowcount > 0
 
     # ---------------------------------------------------------------- memories
 
@@ -619,7 +1075,7 @@ class Database:
             return cursor.rowcount
 
     def clear_all_user_data(self) -> dict[str, int]:
-        """Erase check-ins, journal entries, memories and consent flags."""
+        """Erase all user records, reports, reflections, profile, and consent flags."""
         with self.connect() as connection:
             counts = {
                 "moods": int(
@@ -633,13 +1089,139 @@ class Database:
                 "memories": int(
                     connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
                 ),
+                "thought_reframing": int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM thought_reframing_exercises"
+                    ).fetchone()[0]
+                ),
+                "wellness_reports": int(
+                    connection.execute("SELECT COUNT(*) FROM wellness_reports").fetchone()[0]
+                ),
+                "profile": int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM user_profile"
+                    ).fetchone()[0]
+                ),
             }
+            connection.execute("DELETE FROM wellness_reports")
+            connection.execute("DELETE FROM thought_reframing_exercises")
             connection.execute("DELETE FROM moods")
             connection.execute("DELETE FROM journal_entries")
             connection.execute("DELETE FROM memories")
+            connection.execute("DELETE FROM user_profile")
             connection.execute("DELETE FROM consent_settings")
         return counts
 
+
+    # ------------------------------------------------------------ user profile
+
+    @staticmethod
+    def _profile_row(row):
+        if row is None:
+            return None
+        data = dict(row)
+        for key in (
+            "interests", "hobbies", "goals", "favorite_activities",
+            "topics_enjoy", "wellness_goals", "dislikes",
+        ):
+            raw = data.get(key)
+            if isinstance(raw, str) and raw:
+                try:
+                    parsed = json.loads(raw)
+                except (TypeError, ValueError):
+                    parsed = []
+                data[key] = [str(item) for item in parsed if isinstance(item, str)]
+            else:
+                data[key] = []
+        data["onboarding_complete"] = bool(data.get("onboarding_complete"))
+        return data
+
+    def get_user_profile(self):
+        """Return the single local user profile, if it exists."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM user_profile WHERE id = 1").fetchone()
+        return self._profile_row(row)
+
+    def upsert_user_profile(self, profile):
+        """Create or update the single local user profile."""
+        now = utc_now_iso()
+        existing = self.get_user_profile()
+        created_at = str(existing.get("created_at")) if existing else now
+
+        def text_value(key, default="", max_len=200):
+            value = profile.get(key, default)
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be text")
+            return value.strip()[:max_len]
+
+        def list_value(key, max_items=20, max_len=60):
+            value = profile.get(key, [])
+            if isinstance(value, str):
+                parts = [part.strip() for part in value.replace("\n", ",").split(",")]
+            elif isinstance(value, list):
+                parts = [str(item).strip() for item in value]
+            else:
+                raise ValueError(f"{key} must be a list")
+            cleaned = []
+            for part in parts:
+                if not part:
+                    continue
+                part = part[:max_len]
+                if part.lower() not in {c.lower() for c in cleaned}:
+                    cleaned.append(part)
+            if len(cleaned) > max_items:
+                raise ValueError(f"{key} can have at most {max_items} items")
+            return json.dumps(cleaned, ensure_ascii=False)
+
+        display_name = text_value("display_name", max_len=80)
+        preferred_language = text_value("preferred_language", "English", max_len=40) or "English"
+        communication_style = text_value("communication_style", "Gentle and supportive", max_len=60) or "Gentle and supportive"
+        encouragement_style = text_value("encouragement_style", "Warm and practical", max_len=60) or "Warm and practical"
+        bio = text_value("bio", max_len=500)
+        onboarding_complete = 1 if bool(profile.get("onboarding_complete")) else 0
+        payload = (
+            1, display_name, preferred_language, communication_style, encouragement_style,
+            list_value("interests"), list_value("hobbies"), list_value("goals"),
+            list_value("favorite_activities"), list_value("topics_enjoy"),
+            list_value("wellness_goals"), list_value("dislikes"),
+            bio, onboarding_complete, created_at, now,
+        )
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO user_profile (
+                    id, display_name, preferred_language, communication_style,
+                    encouragement_style, interests, hobbies, goals, favorite_activities,
+                    topics_enjoy, wellness_goals, dislikes, bio, onboarding_complete,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    display_name=excluded.display_name,
+                    preferred_language=excluded.preferred_language,
+                    communication_style=excluded.communication_style,
+                    encouragement_style=excluded.encouragement_style,
+                    interests=excluded.interests,
+                    hobbies=excluded.hobbies,
+                    goals=excluded.goals,
+                    favorite_activities=excluded.favorite_activities,
+                    topics_enjoy=excluded.topics_enjoy,
+                    wellness_goals=excluded.wellness_goals,
+                    dislikes=excluded.dislikes,
+                    bio=excluded.bio,
+                    onboarding_complete=excluded.onboarding_complete,
+                    updated_at=excluded.updated_at
+                """,
+                payload,
+            )
+        result = self.get_user_profile()
+        assert result is not None
+        return result
+
+    def delete_user_profile(self) -> bool:
+        """Delete the local user profile."""
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM user_profile WHERE id = 1")
+            return cursor.rowcount > 0
     # ----------------------------------------------------------------- consent
 
     def get_consent(self, key: str) -> bool:

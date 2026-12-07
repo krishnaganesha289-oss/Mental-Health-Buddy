@@ -16,17 +16,21 @@ from modules.analytics import (
 )
 from modules.journal import journal_stats as journal_entry_stats
 from modules.mood_tracker import mood_label
+from modules.profile import get_profile, profile_completion
 from utils.app_state import get_database, get_settings
 from utils.helpers import format_date, truncate
 from utils.ui import privacy_caption, safety_banner
 
 db = get_database()
 settings = get_settings()
+profile = get_profile(db) or {}
+name = str(profile.get('display_name') or '').strip()
+completion = profile_completion(profile)
 
 with st.container(horizontal=True):
     hero_copy, hero_photo = st.columns([1.25, 1])
     with hero_copy:
-        st.title("A calmer moment starts here", icon=":material/self_improvement:")
+        st.title(f"Welcome back, {name}" if name else "A calmer moment starts here", icon=":material/self_improvement:")
         st.caption(
             "Mental Health Buddy is a private AI wellness companion for reflecting "
             "on how you feel. It is not a psychologist and does not diagnose conditions."
@@ -40,6 +44,12 @@ with st.container(horizontal=True):
         )
 
 safety_banner()
+
+if completion < 60:
+    with st.container(border=True):
+        st.markdown("#### Make this more personal")
+        st.caption("Add your name, interests, and preferences so the companion can tailor suggestions and tone to you.")
+        st.page_link("app_pages/profile.py", label="Complete your profile", icon=":material/person:", width="content")
 
 entries = db.get_moods(limit=1000)
 week = filter_by_range(entries, 7)

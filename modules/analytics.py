@@ -7,6 +7,7 @@ and never claim causation or diagnosis.
 from __future__ import annotations
 
 import math
+import calendar
 from collections import Counter
 from datetime import date, timedelta
 from typing import Iterable, Mapping
@@ -119,6 +120,68 @@ def weekly_summary(entries: Iterable[Mapping[str, object]]) -> pd.DataFrame:
 def monthly_summary(entries: Iterable[Mapping[str, object]]) -> pd.DataFrame:
     """Average metrics per calendar month."""
     return _period_summary(entries, "M", "month")
+
+
+def mood_band_summary(
+    entries: Iterable[Mapping[str, object]], period: str = "D"
+) -> pd.DataFrame:
+    """Count recorded mood scores in transparent low, middle, and high bands."""
+    frame = checkin_frame(entries)
+    columns = ["period", "difficult", "neutral", "positive"]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    if period not in {"D", "W", "M"}:
+        raise ValueError("period must be 'D', 'W', or 'M'")
+    frame["period"] = frame["entry_date"].dt.to_period(period).dt.start_time
+    frame["band"] = pd.cut(
+        frame["mood"],
+        bins=[0, 3, 6, 10],
+        labels=["difficult", "neutral", "positive"],
+        include_lowest=True,
+    )
+    summary = (
+        frame.groupby(["period", "band"], observed=False)
+        .size()
+        .unstack(fill_value=0)
+        .reindex(columns=["difficult", "neutral", "positive"], fill_value=0)
+        .reset_index()
+        .rename_axis(None, axis=1)
+    )
+    summary["period"] = summary["period"].dt.strftime("%Y-%m-%d")
+    return summary[columns]
+
+
+def mood_calendar_month(
+    entries: Iterable[Mapping[str, object]], year: int, month: int
+) -> pd.DataFrame:
+    """Return a Monday-first calendar grid, leaving unrecorded days empty."""
+    if month < 1 or month > 12:
+        raise ValueError("month must be between 1 and 12")
+    if year < 1:
+        raise ValueError("year must be positive")
+
+    daily = daily_summary(entries)
+    values = {
+        row["entry_date"]: (float(row["mood"]), int(row["checkins"]))
+        for _, row in daily.iterrows()
+        if str(row["entry_date"]).startswith(f"{year:04d}-{month:02d}-")
+    }
+    rows: list[dict[str, object]] = []
+    for week_index, week in enumerate(calendar.Calendar(firstweekday=0).monthdayscalendar(year, month)):
+        for weekday, day in enumerate(week):
+            entry_date = date(year, month, day).isoformat() if day else None
+            mood, checkins = values.get(entry_date, (None, 0))
+            rows.append(
+                {
+                    "week": week_index + 1,
+                    "weekday": weekday,
+                    "day": day or None,
+                    "entry_date": entry_date,
+                    "mood": mood,
+                    "checkins": checkins,
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def emotion_distribution(entries: Iterable[Mapping[str, object]]) -> dict[str, int]:
@@ -338,4 +401,29 @@ def mood_statistics(entries: Iterable[Mapping[str, object]]) -> dict[str, float 
         "average_mood": round(sum(moods) / len(moods), 2) if moods else 0.0,
         "average_stress": round(sum(stresses) / len(stresses), 2) if stresses else 0.0,
         "average_sleep": round(sum(sleeps) / len(sleeps), 2) if sleeps else 0.0,
+    }
+
+
+def weekly_summary_facts(
+    entries: Iterable[Mapping[str, object]], start: str, end: str
+) -> dict[str, object]:
+    """Build factual, aggregate-only input for an optional local AI summary."""
+    items = list(entries)
+    frame = checkin_frame(items)
+    mood_values = frame["mood"].dropna()
+    stress_values = frame["stress"].dropna()
+    sleep_values = frame["sleep_hours"].dropna()
+    return {
+        "date_range": {"start": start, "end": end},
+        "checkins": len(items),
+        "daily_mood_averages": [
+            {"date": str(row["entry_date"]), "mood_average": round(float(row["mood"]), 2)}
+            for _, row in daily_summary(items).iterrows()
+        ],
+        "average_mood": round(float(mood_values.mean()), 2) if not mood_values.empty else None,
+        "stress_observations": int(stress_values.count()),
+        "average_stress": round(float(stress_values.mean()), 2) if not stress_values.empty else None,
+        "sleep_observations": int(sleep_values.count()),
+        "average_sleep_hours": round(float(sleep_values.mean()), 2) if not sleep_values.empty else None,
+        "emotion_counts": emotion_distribution(items),
     }
