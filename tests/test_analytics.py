@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from database.db import Database
@@ -14,11 +15,14 @@ from modules.analytics import (
     filter_by_range,
     journal_activity,
     monthly_summary,
+    mood_band_summary,
+    mood_calendar_month,
     observations,
     sleep_mood_correlation,
     stress_trend,
     today_summary,
     weekly_summary,
+    weekly_summary_facts,
 )
 
 
@@ -80,6 +84,12 @@ def test_emotion_distribution_counts_tags() -> None:
     assert distribution["sadness"] == 1
 
 
+def test_emotion_distribution_ignores_unsupported_legacy_tags() -> None:
+    assert emotion_distribution(
+        [{"emotions": ["mixed", "neutrality", "unmapped-emotion"]}]
+    ) == {"mixed": 1, "neutrality": 1}
+
+
 def test_stress_trend_and_sleep_correlation() -> None:
     trend = stress_trend(ENTRIES)
     assert list(trend["stress"]) == [8.0, 6.0, 4.0, 3.0]
@@ -131,3 +141,79 @@ def test_journal_activity_counts_days_and_entries() -> None:
     assert activity["entries"] == 3
     assert activity["days"] == 2
     assert activity["last_date"] == "2026-12-02"
+
+
+def test_mood_bands_use_recorded_scores_and_clear_boundaries() -> None:
+    entries = [
+        make_entry(3, "2026-12-01", entry_id=1),
+        make_entry(4, "2026-12-02", entry_id=2),
+        make_entry(6, "2026-12-03", entry_id=3),
+        make_entry(7, "2026-12-04", entry_id=4),
+        make_entry(10, "2026-12-05", entry_id=5),
+    ]
+    summary = mood_band_summary(entries)
+    assert list(summary["difficult"]) == [1, 0, 0, 0, 0]
+    assert list(summary["neutral"]) == [0, 1, 1, 0, 0]
+    assert list(summary["positive"]) == [0, 0, 0, 1, 1]
+
+
+def test_mood_calendar_leaves_unrecorded_dates_empty() -> None:
+    calendar = mood_calendar_month(
+        [
+            make_entry(8, "2026-12-01"),
+            make_entry(3, "2026-12-31", entry_id=31),
+        ],
+        2026,
+        12,
+    )
+    first = calendar.loc[calendar["entry_date"] == "2026-12-01"].iloc[0]
+    missing = calendar.loc[calendar["entry_date"] == "2026-12-02"].iloc[0]
+    assert first["mood"] == 8
+    assert first["checkins"] == 1
+    assert pd.isna(missing["mood"])
+    assert missing["checkins"] == 0
+    assert calendar["day"].notna().sum() == 31
+
+
+def test_weekly_summary_facts_only_include_actual_aggregates() -> None:
+    facts = weekly_summary_facts(ENTRIES, "2026-11-01", "2026-12-03")
+    assert facts["checkins"] == len(ENTRIES)
+    assert facts["average_mood"] == pytest.approx(6.75)
+    assert facts["stress_observations"] == 4
+    assert facts["sleep_observations"] == 4
+    assert facts["emotion_counts"]["anxiety"] == 2
+    assert "note" not in facts
+
+
+def test_weekly_summary_facts_filter_outside_dates_and_validate_range() -> None:
+    facts = weekly_summary_facts(ENTRIES, "2026-12-01", "2026-12-02")
+    assert facts["checkins"] == 2
+    assert facts["average_mood"] == 8.5
+    with pytest.raises(ValueError, match="on or before"):
+        weekly_summary_facts(ENTRIES, "2026-12-03", "2026-12-01")
+
+
+def test_analytics_use_sqlite_records_and_inclusive_date_filters(tmp_path: Path) -> None:
+    db = Database(tmp_path / "analytics.db")
+    db.initialize()
+    db.add_mood(3, "private note", stress_level=8, entry_date="2026-12-01")
+    db.add_mood(
+        9,
+        "another private note",
+        stress_level=2,
+        sleep_hours=7.5,
+        emotions=["happiness"],
+        entry_date="2026-12-02",
+    )
+
+    selected = db.get_moods(
+        limit=None, since="2026-12-02", until="2026-12-02"
+    )
+    assert len(selected) == 1
+    assert selected[0]["entry_date"] == "2026-12-02"
+    assert daily_summary(selected).iloc[0]["mood"] == 9
+    assert emotion_distribution(selected) == {"happiness": 1}
+    facts = weekly_summary_facts(selected, "2026-12-02", "2026-12-02")
+    assert facts["average_mood"] == 9
+    assert facts["sleep_observations"] == 1
+    assert "another private note" not in str(facts)

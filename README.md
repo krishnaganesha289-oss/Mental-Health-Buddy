@@ -13,13 +13,15 @@ It is **not** a psychologist, therapist, doctor, diagnostic tool, or emergency s
 - **Emotion signal detection:** transparent text-based emotion estimates (happiness, sadness, anxiety, stress, anger, frustration, loneliness, fear, neutrality, mixed). Uses a built-in lexicon by default; an optional local Hugging Face classifier can be enabled.
 - **Mood tracker:** daily 1–10 mood check-ins with stress, sleep hours, sleep quality, optional emotion tags, and an optional note. One check-in per date (saving the same date updates it).
 - **Journal:** private dated journal entries with search, edit, and delete.
-- **Insights:** Plotly charts for mood, weekly/monthly averages, emotion distribution, stress trend, sleep trend, and a sleep-vs-mood view with a descriptive correlation (not causation).
+- **Insights:** daily, weekly, monthly, and custom-range mood trends; emotion distribution; stress/sleep comparisons with observation counts; an empty-day-preserving mood calendar; and an optional weekly summary based only on recorded check-ins.
+- **Mindful Play Studio:** optional SVG colouring, paint by numbers, guaranteed-solvable bottle sorting, and short pattern, shape, memory, and logic puzzles. Artwork is saved locally only after consent; progress and activity history are not saved.
 - **Personalisation (opt-in):** the companion can use aggregate mood-summary context and user-approved memories only when memory consent is enabled. Users can inspect, edit, delete, or clear memories.
 - **Wellness toolkit:** optional breathing, grounding, journaling, gratitude, reframing, mindfulness, and stress-management activities with purpose, steps, and cautions. Suggestions can be tailored using your saved interests/preferences.
 - **Thought Reframer:** a guided, editable reflection with optional local Ollama suggestions; saved exercises can be revisited, edited, and deleted.
 - **My Wellness Report:** date-range reports from recorded data with an editable preview, explicitly selected journal highlights, and Markdown/PDF exports.
 - **Safety handling:** crisis-language input bypasses the LLM and shows verified human-support resources. Concern-level distress adds supportive resource information without pretending to be emergency help.
 - **Local data controls:** edit/delete check-ins and journal entries, delete memories/profile, or erase all local app data from Settings.
+- **Mindful Play privacy:** game activities never read journal entries. Optional saved artwork stays under the configured local data folder and can be downloaded or cleared in the Studio.
 
 ## Technology stack
 

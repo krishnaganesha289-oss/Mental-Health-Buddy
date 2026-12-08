@@ -14,6 +14,7 @@ from typing import Iterable, Mapping
 
 import pandas as pd
 
+from modules.emotion_detector import ALL_EMOTIONS
 from utils.helpers import validate_entry_date
 
 OBSERVATION_DISCLAIMER = (
@@ -187,8 +188,15 @@ def mood_calendar_month(
 def emotion_distribution(entries: Iterable[Mapping[str, object]]) -> dict[str, int]:
     """Count emotion tags across check-ins, most frequent first."""
     counts: Counter[str] = Counter()
+    supported = set(ALL_EMOTIONS)
     for entry in entries:
-        counts.update(entry.get("emotions") or [])
+        raw_tags = entry.get("emotions") or []
+        tags = [raw_tags] if isinstance(raw_tags, str) else raw_tags
+        counts.update(
+            tag.strip().lower()
+            for tag in tags
+            if isinstance(tag, str) and tag.strip().lower() in supported
+        )
     return dict(counts.most_common())
 
 
@@ -408,7 +416,11 @@ def weekly_summary_facts(
     entries: Iterable[Mapping[str, object]], start: str, end: str
 ) -> dict[str, object]:
     """Build factual, aggregate-only input for an optional local AI summary."""
-    items = list(entries)
+    parsed_start = date.fromisoformat(validate_entry_date(start))
+    parsed_end = date.fromisoformat(validate_entry_date(end))
+    if parsed_start > parsed_end:
+        raise ValueError("Start date must be on or before end date")
+    items = _entries_between(list(entries), parsed_start, parsed_end)
     frame = checkin_frame(items)
     mood_values = frame["mood"].dropna()
     stress_values = frame["stress"].dropna()

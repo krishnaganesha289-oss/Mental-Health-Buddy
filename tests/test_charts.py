@@ -5,11 +5,15 @@ import plotly.graph_objects as go
 from modules.charts import (
     empty_figure,
     emotion_donut,
+    mood_band_chart,
+    mood_calendar,
     mood_line,
+    mood_trend,
     monthly_mood_bar,
     sleep_line,
     sleep_mood_scatter,
     stress_line,
+    stress_mood_scatter,
     weekly_mood_bar,
 )
 
@@ -80,13 +84,43 @@ def test_sleep_scatter_handles_insufficient_data() -> None:
 def test_all_builders_handle_empty_data() -> None:
     for builder in (
         mood_line,
+        mood_trend,
+        mood_band_chart,
+        mood_calendar,
         weekly_mood_bar,
         monthly_mood_bar,
         emotion_donut,
         stress_line,
         sleep_line,
         sleep_mood_scatter,
+        stress_mood_scatter,
     ):
-        figure = builder([])
+        if builder is mood_calendar:
+            figure = builder([], 2026, 12)
+        else:
+            figure = builder([])
         assert isinstance(figure, go.Figure)
         assert figure.layout.annotations
+
+
+def test_mood_trend_supports_each_resolution() -> None:
+    assert len(mood_trend(ENTRIES, "daily").data[0].x) == 3
+    assert isinstance(mood_trend(ENTRIES, "weekly").data[0], go.Bar)
+    assert isinstance(mood_trend(ENTRIES, "monthly").data[0], go.Bar)
+
+
+def test_calendar_heatmap_has_unrecorded_empty_cells() -> None:
+    figure = mood_calendar(ENTRIES, 2026, 12)
+    assert isinstance(figure.data[0], go.Heatmap)
+    assert sum(value is None for week in figure.data[0].z for value in week) > 0
+    assert sum(value is not None for week in figure.data[0].z for value in week) == 2
+    assert "2026-12-01" in list(figure.data[0].customdata[0]) + list(
+        figure.data[0].customdata[1]
+    )
+
+
+def test_mood_band_and_stress_comparison_charts_use_actual_pairs() -> None:
+    bands = mood_band_chart(ENTRIES, "D")
+    stress_mood = stress_mood_scatter(ENTRIES)
+    assert [trace.name for trace in bands.data] == ["Difficult", "Neutral", "Positive"]
+    assert len(stress_mood.data[0].x) == 3

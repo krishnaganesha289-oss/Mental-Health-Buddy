@@ -68,6 +68,12 @@ pages = [
         help="Optional grounding and coping activities",
     ),
     st.Page(
+        "app_pages/mindful_play.py",
+        title="Mindful Play Studio",
+        icon=":material/palette:",
+        help="Optional creative activities and gentle puzzles",
+    ),
+    st.Page(
         "app_pages/thought_reframer.py",
         title="Thought Reframer",
         icon=":material/psychology:",
