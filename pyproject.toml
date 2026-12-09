@@ -19,6 +19,11 @@ dependencies = [
 dev = [
     "pytest==9.2.0",
 ]
+voice = [
+    "faster-whisper==1.2.1",
+    "piper-tts==1.9.0",
+    "pyttsx3==2.99",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

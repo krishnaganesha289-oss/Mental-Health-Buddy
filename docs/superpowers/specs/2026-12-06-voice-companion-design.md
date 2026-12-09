@@ -1,7 +1,7 @@
 # Voice Companion and Walk & Talk — Design
 
 Date: 2026-12-06
-Status: Approved 2026-12-07 (English-only scope confirmed)
+Status: Implemented 2026-12-09 (English-only scope; real-engine integration and full regression verified)
 Scope: Full design (multi-part feature)
 
 ## 1. Intent
