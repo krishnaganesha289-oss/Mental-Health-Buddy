@@ -1376,6 +1376,15 @@ class Database:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def count_voice_conversations(self) -> int:
+        """Return the number of saved voice conversations."""
+        with self.connect() as connection:
+            return int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM voice_conversations"
+                ).fetchone()[0]
+            )
+
     def get_voice_conversation(self, conversation_id: str) -> dict | None:
         """Return one saved voice conversation with its messages."""
         if not isinstance(conversation_id, str) or not conversation_id.strip():

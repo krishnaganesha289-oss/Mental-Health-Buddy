@@ -49,6 +49,7 @@ else:
     st.caption("Personalisation: this conversation only. Add preferences in Profile or approved memories in Memories.")
 
 # --- voice controls ---
+voice_consent = db.get_consent("voice_microphone")
 with st.expander("Voice settings", icon=":material/record_voice_over:"):
     st.session_state.setdefault("tts_enabled", False)
     st.session_state.setdefault("tts_rate", 170)
@@ -58,8 +59,9 @@ with st.expander("Voice settings", icon=":material/record_voice_over:"):
 
     c1, c2 = st.columns(2)
     with c1:
-        st.toggle("Voice conversation mode", key="voice_mode", help="Show microphone input for speech-to-text.")
         st.toggle("Read replies aloud automatically", key="tts_enabled", help="Uses local text-to-speech on this device.")
+        if voice_consent:
+            st.toggle("Voice conversation mode", key="voice_mode", help="Show microphone input for speech-to-text.")
     with c2:
         st.selectbox("Speech-to-text model", ["tiny.en", "tiny", "base.en", "base", "small.en"], key="whisper_model",
                      help="Smaller models are faster. First use may download the model if not cached.")
@@ -78,10 +80,39 @@ with st.expander("Voice settings", icon=":material/record_voice_over:"):
         chosen = st.selectbox("Voice", labels, index=default_index)
         st.session_state["tts_voice_id"] = voice_options[chosen]
 
+    if not voice_consent:
+        st.markdown("**Microphone permission**")
+        st.info(
+            "Voice conversation mode is off because microphone consent has not "
+            "been granted on this device. Recording only starts when you press "
+            "record, and audio is processed locally for transcription without "
+            "being stored.",
+            icon=":material/mic_off:",
+        )
+        agreed = st.checkbox(
+            "I understand and want to enable microphone voice mode on this device.",
+            key="chat_voice_consent",
+        )
+        if st.button(
+            "Allow microphone",
+            type="primary",
+            disabled=not agreed,
+            key="chat_allow_microphone",
+        ):
+            db.set_consent("voice_microphone", True)
+            st.rerun()
+        st.caption("You can keep using text chat without enabling the microphone.")
+
     stt = stt_status(st.session_state.get("whisper_model", "tiny.en"))
     tts = tts_status()
     st.caption(f"STT: {'available' if stt['available'] else 'not available'} ({stt['engine']}, model {stt['model']}). {stt['note']}")
     st.caption(f"TTS: {'available' if tts['available'] else 'not available'} ({tts['engine']}). {tts['note']}")
+
+st.page_link(
+    "app_pages/voice_companion.py",
+    label="Open Voice Companion",
+    icon=":material/record_voice_over:",
+)
 
 
 def _append_assistant_message(reply) -> dict[str, Any]:
@@ -198,7 +229,7 @@ for idx, message in enumerate(st.session_state.messages):
 
 # --- voice input ---
 prompt: str | None = None
-if st.session_state.get("voice_mode"):
+if st.session_state.get("voice_mode") and voice_consent:
     st.markdown("#### Voice input")
     audio = st.audio_input("Record a message", key="voice_audio")
     if audio is not None:
@@ -234,7 +265,9 @@ if st.session_state.get("voice_mode"):
 
 # --- text input / suggestions ---
 suggestion_slot = st.empty()
-if not st.session_state.messages and not st.session_state.get("voice_mode"):
+if not st.session_state.messages and not (
+    st.session_state.get("voice_mode") and voice_consent
+):
     with suggestion_slot:
         selected = st.pills(
             "Need a starting point?",

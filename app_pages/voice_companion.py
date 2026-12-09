@@ -10,7 +10,8 @@ from core.ollama_client import OllamaClient
 from database.db import Database
 from modules.personalization import build_personal_context
 from modules.speech_to_text import SpeechToTextError
-from modules.voice_controller import VoiceController, classify_emotion_presentation
+from modules.text_to_speech import piper_voice_ready
+from modules.voice_controller import VoiceController
 from modules.voice_input import VoiceInputError, validate_component_recording, validate_native_recording
 from utils.app_state import get_database, get_settings
 from utils.ui import render_safety, safety_banner
@@ -53,16 +54,26 @@ def _init_voice_state() -> None:
 
 
 def _get_voice_controller(settings: Settings, db: Database) -> VoiceController:
+    engine = st.session_state.get("voice_engine", settings.tts_engine)
+    voice_name = st.session_state.get("voice_name", settings.piper_voice)
+    system_id = st.session_state.get("voice_system_id") or ""
+    if engine == "system":
+        voice_id = system_id or None
+    elif engine == "piper":
+        voice_id = f"piper:{voice_name}"
+    else:
+        voice_id = (
+            f"piper:{voice_name}"
+            if piper_voice_ready(voice_name, settings.piper_dir)
+            else None
+        )
     return VoiceController(
         db,
         Chatbot(OllamaClient(settings), settings),
         speech_options={
             "speed": float(st.session_state.get("voice_speed", "1.0") or 1.0),
-            "engine": st.session_state.get("voice_engine", "auto"),
-            "voice_id": (
-                st.session_state.get("voice_system_id")
-                or f"piper:{st.session_state.get('voice_name', settings.piper_voice)}"
-            ),
+            "engine": engine,
+            "voice_id": voice_id,
             "piper_dir": settings.piper_dir,
         },
     )
@@ -386,8 +397,14 @@ if isinstance(last_turn, dict) and last_turn.get("text"):
     st.write(last_turn["text"])
     safety_level = last_turn.get("safety_level")
     support = last_turn.get("support_message")
-    if safety_level in {"crisis", "concern"} and support:
-        render_safety(safety_level, support)
+    if safety_level in {"crisis", "concern"}:
+        render_safety(safety_level)
+        if safety_level == "concern" and support:
+            st.info(
+                support,
+                icon=":material/diversity:",
+                title="Support resources",
+            )
     emotion = last_turn.get("emotion")
     source = last_turn.get("emotion_source")
     if emotion is not None and source:

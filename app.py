@@ -44,6 +44,18 @@ pages = [
         help="Talk with your local AI companion",
     ),
     st.Page(
+        "app_pages/voice_companion.py",
+        title="Voice Companion",
+        icon=":material/mic:",
+        help="Speak naturally with your local companion",
+    ),
+    st.Page(
+        "app_pages/walk_talk.py",
+        title="Walk & Talk",
+        icon=":material/directions_walk:",
+        help="A minimal push-to-talk conversation",
+    ),
+    st.Page(
         "app_pages/mood_tracker.py",
         title="Mood tracker",
         icon=":material/mood:",
