@@ -4,6 +4,10 @@ Mental Health Buddy is a local, privacy-conscious mental wellness companion buil
 
 It is **not** a psychologist, therapist, doctor, diagnostic tool, or emergency service. It does not diagnose mental health conditions, prescribe treatment, or monitor users.
 
+## Hackathon demonstration
+
+[Watch or download the 3-minute Mental Health Buddy demo](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/mental_health_buddy_demo.mp4)
+
 ## What it does
 
 - **Profile & preferences (opt-in):** onboarding/profile page for preferred name, interests, hobbies, goals, favorite activities, topics, wellness goals, dislikes, communication/encouragement style, and language. You can edit or delete this anytime.
