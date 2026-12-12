@@ -31,7 +31,7 @@ def test_initialize_creates_schema_and_sets_version(tmp_path: Path) -> None:
         "voice_conversations",
         "voice_messages",
     } <= tables
-    assert version == 5
+    assert version == 6
 
 
 def test_initialize_is_idempotent(tmp_path: Path) -> None:
@@ -59,7 +59,7 @@ def test_v3_migration_preserves_existing_records(tmp_path: Path) -> None:
     assert db.get_journal_entries(limit=None)[0]["content"] == "Existing private text"
     assert db.get_thought_reframing_exercises() == []
     with db.connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_add_and_read_moods_with_wellbeing_fields(tmp_path: Path) -> None:
@@ -282,6 +282,17 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
         selected_exercise_ids=[exercise_id],
     )
     db.upsert_user_profile({"display_name": "Alex", "interests": ["music"]})
+    medication_id = db.add_medication("Example medication")
+    db.add_medication_checkin(medication_id, "missed", missed_reason="Forgot")
+    db.add_symptom_entry("Headache", 4)
+    goal_id = db.add_wellness_goal("Attend class")
+    db.update_wellness_goal(
+        goal_id, title="Attend class", status="Improving", progress_note="Went once"
+    )
+    db.add_prescriber_question("What should I ask?", pinned=True)
+    db.save_clinic_contact(
+        clinic_name="Clinic", prescriber_name="", phone="", email=""
+    )
 
     result = db.clear_all_user_data()
 
@@ -293,6 +304,10 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
         "wellness_reports": 1,
         "profile": 1,
         "voice_conversations": 0,
+        "medications": 1,
+        "symptoms": 1,
+        "wellness_goals": 1,
+        "prescriber_questions": 1,
     }
     assert db.mood_count() == 0
     assert db.journal_count() == 0
@@ -301,6 +316,13 @@ def test_clear_all_user_data_resets_counts_and_consent(tmp_path: Path) -> None:
     assert db.get_wellness_reports() == []
     assert db.get_user_profile() is None
     assert db.get_consent("memory") is False
+    assert db.get_medications() == []
+    assert db.get_medication_checkins() == []
+    assert db.get_symptom_entries() == []
+    assert db.get_wellness_goals() == []
+    assert db.get_wellness_goal_updates() == []
+    assert db.get_prescriber_questions() == []
+    assert db.get_clinic_contact() is None
 
 
 def test_v4_database_migrates_to_v5_without_data_loss(tmp_path: Path) -> None:
@@ -313,7 +335,7 @@ def test_v4_database_migrates_to_v5_without_data_loss(tmp_path: Path) -> None:
         connection.execute("PRAGMA user_version = 4")
     db.initialize()
     with db.connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
     assert db.get_moods(limit=None)[0]["note"] == "keep me"
 
 
@@ -372,3 +394,141 @@ def test_clear_all_user_data_includes_voice(tmp_path: Path) -> None:
     assert db.list_voice_conversations() == []
     with db.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM voice_messages").fetchone()[0] == 0
+
+
+def test_v5_database_migrates_without_losing_existing_data(tmp_path: Path) -> None:
+    db = Database(tmp_path / "v5.db")
+    db.initialize()
+    mood_id = db.add_mood(7, "keep this", entry_date="2026-12-01")
+    with db.connect() as connection:
+        for table in (
+            "medication_events", "medication_checkins", "symptom_entries",
+            "wellness_goal_updates", "prescriber_questions", "clinic_contact",
+            "wellness_goals", "medications",
+        ):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute("PRAGMA user_version = 5")
+
+    db.initialize()
+
+    assert db.get_mood(mood_id)["note"] == "keep this"
+    with db.connect() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='medications'"
+        ).fetchone()
+
+
+def test_medication_events_checkins_and_corrections_preserve_history(tmp_path: Path) -> None:
+    db = Database(tmp_path / "followup.db")
+    db.initialize()
+    medication_id = db.add_medication(
+        "Example medication", started_on="2026-11-01", dose="10", dose_unit="mg"
+    )
+    assert db.update_medication(medication_id, dose="12", prescriber="Dr Example")
+    assert db.get_medication(medication_id)["dose"] == "12"
+    assert db.get_medication(medication_id)["prescriber"] == "Dr Example"
+    with pytest.raises(ValueError, match="already exists"):
+        db.add_medication("example medication", started_on="2026-11-01")
+    event_id = db.add_medication_event(
+        medication_id, "20 mg", previous_dose="10 mg", effective_on="2026-11-10"
+    )
+    db.add_medication_event(
+        medication_id, "15 mg", previous_dose="10 mg",
+        effective_on="2026-11-10", correction_of_id=event_id, context="Correction",
+    )
+    db.add_medication_checkin(
+        medication_id, "missed", checked_at="2026-11-11T08:00:00+00:00",
+        missed_reason="Forgot",
+    )
+    db.add_medication_checkin(
+        medication_id, "prefer_not_to_say", checked_at="2026-11-12T08:00:00+00:00"
+    )
+    for reason in (
+        "Felt worse", "Could not get a refill", "Cost or affordability",
+        "Schedule or routine disruption", "Difficulty accessing medication",
+        "Concern about side effects", "Other", "Prefer not to say",
+    ):
+        db.add_medication_checkin(
+            medication_id, "missed", missed_reason=reason,
+            checked_at="2026-11-13T08:00:00+00:00",
+        )
+
+    events = db.get_medication_events()
+    checkins = db.get_medication_checkins()
+    assert [event["event_type"] for event in events] == ["dose_change", "correction"]
+    assert events[0]["new_dose"] == "20 mg"
+    assert events[1]["correction_of_id"] == event_id
+    assert [row["status"] for row in checkins] == [
+        "missed", "prefer_not_to_say", *("missed" for _ in range(8))
+    ]
+    assert len(db.get_medication_checkins(since="2026-11-12")) == 9
+    assert {
+        row["missed_reason"] for row in checkins if row["missed_reason"]
+    } == {
+        "Forgot", "Felt worse", "Could not get a refill", "Cost or affordability",
+        "Schedule or routine disruption", "Difficulty accessing medication",
+        "Concern about side effects", "Other", "Prefer not to say",
+    }
+    with pytest.raises(ValueError, match="only valid"):
+        db.add_medication_checkin(medication_id, "taken", missed_reason="Forgot")
+
+
+def test_symptoms_goals_questions_contact_and_no_checkin_semantics(tmp_path: Path) -> None:
+    db = Database(tmp_path / "followup.db")
+    db.initialize()
+    symptom_id = db.add_symptom_entry(
+        "Nausea", 5, occurred_at="2026-11-11T09:30:00+00:00",
+        daily_impact="Skipped breakfast",
+    )
+    assert db.get_symptom_entries()[0]["daily_impact"] == "Skipped breakfast"
+    assert db.update_symptom_entry(
+        symptom_id, "Nausea", 4, daily_impact="Ate a small breakfast"
+    )
+    assert db.get_symptom_entries()[0]["id"] == symptom_id
+
+    goal_id = db.add_wellness_goal("Eat breakfast regularly")
+    assert db.update_wellness_goal(
+        goal_id, title="Eat breakfast regularly", status="Working towards it",
+        progress_note="A few times this week",
+    )
+    assert [row["status"] for row in db.get_wellness_goal_updates()] == [
+        "Not started", "Working towards it"
+    ]
+
+    first = db.add_prescriber_question("What should I do if I miss a dose?", pinned=True)
+    second = db.add_prescriber_question("When is my next review?", pinned=True)
+    questions = db.get_prescriber_questions()
+    assert sum(int(row["pinned"]) for row in questions) == 1
+    assert next(row for row in questions if row["id"] == second)["pinned"] == 1
+    assert db.update_prescriber_question(
+        first, "What should I do if I miss a dose?", answered=True, pinned=False
+    )
+    assert next(row for row in db.get_prescriber_questions() if row["id"] == first)["answered"] == 1
+    assert db.delete_prescriber_question(second)
+
+    db.save_clinic_contact(
+        clinic_name="Clinic", prescriber_name="Dr Example", phone="+1 555 123 4567",
+        email="care@example.com",
+    )
+    assert db.get_clinic_contact()["email"] == "care@example.com"
+    db.save_clinic_contact(
+        clinic_name="Updated Clinic", prescriber_name="Dr Example", phone="555 123 4567"
+    )
+    assert db.get_clinic_contact()["clinic_name"] == "Updated Clinic"
+    with pytest.raises(ValueError, match="valid email"):
+        db.save_clinic_contact(
+            clinic_name="", prescriber_name="", phone="", email="bad email"
+        )
+    with pytest.raises(ValueError, match="valid email"):
+        db.save_clinic_contact(
+            clinic_name="", prescriber_name="", phone="",
+            email="user@example.com](https://example.net)",
+        )
+    assert db.delete_clinic_contact()
+    assert db.get_clinic_contact() is None
+
+    medication_id = db.add_medication("Another medication")
+    assert db.get_medication_checkins() == []
+    assert db.get_medications()[0]["id"] == medication_id
+    assert db.delete_symptom_entry(symptom_id)

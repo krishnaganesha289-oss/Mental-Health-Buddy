@@ -21,6 +21,7 @@ Covered:
 - voice input validation, microphone consent, STT confidence/silence rejection, temp-file cleanup, recorder preference, and TTS engine/voice selection
 - voice controller turn lifecycle: crisis bypass before style/LLM/TTS, persistence only when opted in, message counts, finalize behavior, and Walk & Talk mode
 - Voice Companion, Walk & Talk, and Settings voice-section page smoke tests (consent gate and controls render)
+- Medication/wellness v6 schema migration, medication dose history and correction retention, explicit check-in statuses, symptom impact, goal progress history, single pinned question, clinic contact validation, event ordering/filtering, and journal-excluded follow-up report generation
 
 Real-engine integration (opt-in, skipped by default):
 
@@ -49,6 +50,8 @@ streamlit run app.py
 ```
 
 Verify: dashboard loads, check-in saves/updates, journal CRUD, memories consent/CRUD, insights charts render, thought exercises can be generated/edited/deleted, report date ranges and explicit journal selection work, both exports download, chat and report summaries respond when Ollama is running and show a clear fallback when stopped, and settings erase all local data.
+
+Medication & Wellness manual checks: create and edit a medication; add a dose-change event and correction and verify both remain visible; leave the daily check-in at unknown and verify no event is saved; save a missed-dose reason; record a symptom with its exact daily-impact wording; update a goal and verify prior progress remains; pin another prescriber question and verify the previous pin clears; save/delete clinic contact and verify tap-to-call/email links. Prepare a date-bounded report, exclude a section, verify journal text is absent by default, then select and edit one excerpt, explicitly confirm it, inspect the preview, and export Markdown/PDF. Verify only the approved preview is exported and no record is sent to the clinic.
 
 Also verify: Insights date filters, calendar selection and empty dates, and the optional weekly summary; Mindful Play region colouring, numbered fills, undo/reset, local save consent and clear action, bottle sorting/restart/undo, and all puzzle activities.
 
@@ -85,4 +88,5 @@ Run with a real microphone and browser permission granted:
 - Voice capture uses the browser/OS default microphone; selecting a specific input device is not supported. Push-to-talk requires the user to stop and start each recording.
 - Walk & Talk is not hands-free, does not listen in the background, and cannot detect falls, share location, contact anyone, or monitor an emergency.
 - Saved voice transcripts are local and unencrypted. Raw audio is not stored, but transcripts contain sensitive text and should be protected like journal content.
+- Medication, symptom, goal, question, and clinic-contact records are local SQLite data and are not encrypted at rest. The follow-up report is deterministic; it does not include journal entries unless individual excerpts are reviewed and explicitly confirmed. The local app has a single-user data model and does not provide authentication.
 - Automated tests cover the audio pipeline with generated speech, not live browser microphone hardware. The manual checklist above remains required for a release check.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from urllib.parse import quote
 
 import pandas as pd
 import streamlit as st
@@ -31,6 +32,99 @@ st.caption(
     "patterns clear; saving again for the same date updates that entry."
 )
 
+with st.expander("Medication check-in (optional)", icon=":material/medication:"):
+    st.caption(
+        "A missing check-in is unknown, not a missed dose. Only an explicit choice "
+        "is saved. For questions about what to do after a missed dose, contact your prescriber or pharmacist."
+    )
+    active_medications = db.get_medications(active_only=True)
+    if not active_medications:
+        st.caption("No active medication records. Add one in Medication & Wellness if you want.")
+    for medication in active_medications:
+        medication_id = int(medication["id"])
+        st.markdown(f"**{medication['name']}**")
+        status_key = f"mood_quick_med_status_{medication_id}"
+        reset_key = f"reset_mood_quick_med_status_{medication_id}"
+        if st.session_state.pop(reset_key, False):
+            st.session_state[status_key] = "No check-in (unknown)"
+            st.session_state.pop(f"mood_quick_med_reason_{medication_id}", None)
+            st.session_state.pop(f"mood_quick_med_note_{medication_id}", None)
+        selected = st.selectbox(
+            "Check-in",
+            [
+                "No check-in (unknown)",
+                "Took as prescribed",
+                "Missed a dose",
+                "Not applicable",
+                "Prefer not to say",
+            ],
+            key=status_key,
+        )
+        status_map = {
+            "No check-in (unknown)": None,
+            "Took as prescribed": "taken",
+            "Missed a dose": "missed",
+            "Not applicable": "not_applicable",
+            "Prefer not to say": "prefer_not_to_say",
+        }
+        if status_map[selected] != "missed":
+            st.session_state.pop(f"mood_quick_med_reason_{medication_id}", None)
+            st.session_state.pop(f"mood_quick_med_note_{medication_id}", None)
+        reason = ""
+        note = ""
+        if status_map[selected] == "missed":
+            reasons = [
+                "Not provided", "Forgot", "Felt worse", "Could not get a refill",
+                "Cost or affordability", "Schedule or routine disruption",
+                "Difficulty accessing medication", "Concern about side effects",
+                "Other", "Prefer not to say",
+            ]
+            selected_reason = st.selectbox(
+                "Optional reason",
+                reasons,
+                key=f"mood_quick_med_reason_{medication_id}",
+            )
+            reason = "" if selected_reason == "Not provided" else selected_reason
+            note = st.text_input(
+                "Optional note", key=f"mood_quick_med_note_{medication_id}"
+            )
+        if st.button("Save medication check-in", key=f"mood_quick_med_save_{medication_id}"):
+            status = status_map[selected]
+            if status is None:
+                st.info("No entry saved. The check-in remains unknown.")
+            else:
+                try:
+                    db.add_medication_checkin(
+                        medication_id, status, missed_reason=reason, notes=note
+                    )
+                except ValueError as exc:
+                    st.error(f"Could not save medication check-in: {exc}")
+                else:
+                    st.session_state[reset_key] = True
+                    st.success("Medication check-in saved.")
+                    st.rerun()
+
+contact = db.get_clinic_contact()
+st.info(
+    "Your check-ins and personal entries are stored in this application. Your "
+    "clinic does not automatically receive or monitor these entries. If you need "
+    "medical help, contact your clinic or an appropriate healthcare service directly.",
+    icon=":material/lock:",
+)
+if contact:
+    st.caption("My Clinic / Prescriber Contact")
+if contact and contact.get("phone"):
+    st.link_button(
+        f"My Clinic / Prescriber Contact · Call {contact['phone']}",
+        f"tel:{quote(str(contact['phone']), safe='+()-. ')}",
+        icon=":material/call:",
+    )
+if contact and contact.get("email"):
+    st.link_button(
+        "Email clinic",
+        f"mailto:{quote(str(contact['email']), safe='@.+-_')}",
+        icon=":material/mail:",
+    )
 with st.container(border=True):
     st.subheader("Check in", icon=":material/edit_note:")
     editing_id = st.session_state.get("editing_checkin_id")

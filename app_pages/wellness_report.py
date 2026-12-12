@@ -32,6 +32,12 @@ st.info(
     "for a qualified professional. Summaries use only available records.",
     icon=":material/info:",
 )
+st.page_link(
+    "app_pages/medication_wellness.py",
+    label="Prepare for my follow-up",
+    icon=":material/event_note:",
+    query_params={"tab": "Follow-up preparation"},
+)
 
 period = st.segmented_control(
     "Report period",

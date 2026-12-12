@@ -23,7 +23,7 @@ from utils.helpers import (
     validate_sleep_hours,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DEFAULT_CATEGORY = "general"
 MAX_MEMORY_LENGTH = 1000
 MAX_EMOTION_TAGS = 20
@@ -264,6 +264,120 @@ class Database:
                     created_at          TEXT NOT NULL,
                     updated_at          TEXT NOT NULL
                 )
+                """
+            )
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS medications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    prescriber TEXT NOT NULL DEFAULT '',
+                    started_on TEXT,
+                    start_date_estimated INTEGER NOT NULL DEFAULT 0
+                        CHECK (start_date_estimated IN (0, 1)),
+                    dose TEXT NOT NULL DEFAULT '',
+                    dose_unit TEXT NOT NULL DEFAULT '',
+                    frequency TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'Active'
+                        CHECK (status IN ('Active','Paused','Discontinued')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS medication_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    medication_id INTEGER NOT NULL
+                        REFERENCES medications(id) ON DELETE CASCADE,
+                    event_type TEXT NOT NULL DEFAULT 'dose_change'
+                        CHECK (event_type IN ('dose_change','correction')),
+                    previous_dose TEXT NOT NULL DEFAULT '',
+                    new_dose TEXT NOT NULL DEFAULT '',
+                    effective_on TEXT,
+                    date_estimated INTEGER NOT NULL DEFAULT 0
+                        CHECK (date_estimated IN (0, 1)),
+                    recorded_at TEXT NOT NULL,
+                    context TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'user'
+                        CHECK (source IN ('user','imported')),
+                    correction_of_id INTEGER
+                        REFERENCES medication_events(id) ON DELETE SET NULL
+                );
+                CREATE TABLE IF NOT EXISTS medication_checkins (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    medication_id INTEGER NOT NULL
+                        REFERENCES medications(id) ON DELETE CASCADE,
+                    checked_at TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN
+                        ('taken','missed','not_applicable','prefer_not_to_say')),
+                    missed_reason TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS symptom_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symptom TEXT NOT NULL,
+                    onset_on TEXT,
+                    onset_date_estimated INTEGER NOT NULL DEFAULT 0
+                        CHECK (onset_date_estimated IN (0, 1)),
+                    occurred_at TEXT NOT NULL,
+                    severity INTEGER NOT NULL CHECK (severity BETWEEN 1 AND 10),
+                    duration TEXT NOT NULL DEFAULT '',
+                    frequency TEXT NOT NULL DEFAULT '',
+                    change_over_time TEXT NOT NULL DEFAULT 'unchanged'
+                        CHECK (change_over_time IN ('improving','worsening','unchanged')),
+                    daily_impact TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS wellness_goals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_on TEXT NOT NULL,
+                    target_on TEXT,
+                    status TEXT NOT NULL DEFAULT 'Not started'
+                        CHECK (status IN
+                            ('Not started','Working towards it','Improving','Achieved','Paused')),
+                    progress_note TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS wellness_goal_updates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    goal_id INTEGER NOT NULL
+                        REFERENCES wellness_goals(id) ON DELETE CASCADE,
+                    status TEXT NOT NULL,
+                    progress_note TEXT NOT NULL DEFAULT '',
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS prescriber_questions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    question TEXT NOT NULL,
+                    answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+                    pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_prescriber_single_pinned
+                    ON prescriber_questions(pinned) WHERE pinned = 1;
+                CREATE TABLE IF NOT EXISTS clinic_contact (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    clinic_name TEXT NOT NULL DEFAULT '',
+                    prescriber_name TEXT NOT NULL DEFAULT '',
+                    phone TEXT NOT NULL DEFAULT '',
+                    email TEXT NOT NULL DEFAULT '',
+                    appointment_details TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_medication_events_date
+                    ON medication_events(effective_on, recorded_at);
+                CREATE INDEX IF NOT EXISTS idx_medication_checkins_date
+                    ON medication_checkins(checked_at);
+                CREATE INDEX IF NOT EXISTS idx_symptom_entries_date
+                    ON symptom_entries(occurred_at);
+                CREATE INDEX IF NOT EXISTS idx_wellness_goals_created
+                    ON wellness_goals(created_on);
+                CREATE INDEX IF NOT EXISTS idx_goal_updates_date
+                    ON wellness_goal_updates(recorded_at);
                 """
             )
             connection.execute(
@@ -1155,7 +1269,24 @@ class Database:
                         "SELECT COUNT(*) FROM voice_conversations"
                     ).fetchone()[0]
                 ),
+                "medications": int(
+                    connection.execute("SELECT COUNT(*) FROM medications").fetchone()[0]
+                ),
+                "symptoms": int(
+                    connection.execute("SELECT COUNT(*) FROM symptom_entries").fetchone()[0]
+                ),
+                "wellness_goals": int(
+                    connection.execute("SELECT COUNT(*) FROM wellness_goals").fetchone()[0]
+                ),
+                "prescriber_questions": int(
+                    connection.execute("SELECT COUNT(*) FROM prescriber_questions").fetchone()[0]
+                ),
             }
+            connection.execute("DELETE FROM medications")
+            connection.execute("DELETE FROM symptom_entries")
+            connection.execute("DELETE FROM wellness_goals")
+            connection.execute("DELETE FROM prescriber_questions")
+            connection.execute("DELETE FROM clinic_contact")
             connection.execute("DELETE FROM voice_conversations")
             connection.execute("DELETE FROM wellness_reports")
             connection.execute("DELETE FROM thought_reframing_exercises")
@@ -1539,6 +1670,574 @@ class Database:
         with self.connect() as connection:
             cursor = connection.execute("DELETE FROM user_profile WHERE id = 1")
             return cursor.rowcount > 0
+    # --------------------------------------------- medication and follow-up
+
+    @staticmethod
+    def _optional_date(value: str | None, label: str) -> str | None:
+        if value is None or value == "":
+            return None
+        return validate_entry_date(value)
+
+    def add_medication(
+        self,
+        name: str,
+        *,
+        prescriber: str = "",
+        started_on: str | None = None,
+        start_date_estimated: bool = False,
+        dose: str = "",
+        dose_unit: str = "",
+        frequency: str = "",
+        notes: str = "",
+        status: str = "Active",
+    ) -> int:
+        name = _validate_text(name, "Medication name", required=True)
+        if status not in {"Active", "Paused", "Discontinued"}:
+            raise ValueError("Medication status is invalid")
+        start = self._optional_date(started_on, "Start date")
+        if start is None and start_date_estimated:
+            raise ValueError("A start date is required when marked estimated")
+        values = (
+            name[:200],
+            _validate_text(prescriber, "Prescriber")[:200],
+            start,
+            int(bool(start_date_estimated)),
+            _validate_text(dose, "Dose")[:100],
+            _validate_text(dose_unit, "Dose unit")[:60],
+            _validate_text(frequency, "Frequency")[:100],
+            _validate_text(notes, "Medication notes"),
+            status,
+        )
+        now = utc_now_iso()
+        with self.connect() as connection:
+            duplicate = connection.execute(
+                """
+                SELECT 1 FROM medications
+                WHERE lower(name)=lower(?) AND COALESCE(started_on,'')=COALESCE(?,'')
+                    AND status=? LIMIT 1
+                """,
+                (values[0], start, status),
+            ).fetchone()
+            if duplicate:
+                raise ValueError("This medication record already exists")
+            cursor = connection.execute(
+                """
+                INSERT INTO medications (
+                    name,prescriber,started_on,start_date_estimated,dose,dose_unit,
+                    frequency,notes,status,created_at,updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (*values, now, now),
+            )
+            return int(cursor.lastrowid)
+
+    def update_medication(self, medication_id: int, **fields: object) -> bool:
+        allowed = {
+            "name", "prescriber", "started_on", "start_date_estimated", "dose",
+            "dose_unit", "frequency", "notes", "status",
+        }
+        if not fields or set(fields) - allowed:
+            raise ValueError("Provide valid medication fields to update")
+        existing = self.get_medication(medication_id)
+        if existing is None:
+            return False
+        data = {key: existing[key] for key in allowed}
+        data.update(fields)
+        for key in ("name", "prescriber", "dose", "dose_unit", "frequency", "notes"):
+            data[key] = _validate_text(data[key], key, required=key == "name")
+        if data["status"] not in {"Active", "Paused", "Discontinued"}:
+            raise ValueError("Medication status is invalid")
+        data["started_on"] = self._optional_date(data["started_on"], "Start date")
+        if data["started_on"] is None and bool(data["start_date_estimated"]):
+            raise ValueError("A start date is required when marked estimated")
+        with self.connect() as connection:
+            duplicate = connection.execute(
+                """
+                SELECT 1 FROM medications
+                WHERE lower(name)=lower(?) AND COALESCE(started_on,'')=COALESCE(?,'')
+                    AND status=? AND id<>? LIMIT 1
+                """,
+                (data["name"], data["started_on"], data["status"], medication_id),
+            ).fetchone()
+            if duplicate:
+                raise ValueError("This medication record already exists")
+            cursor = connection.execute(
+                """
+                UPDATE medications SET name=?,prescriber=?,started_on=?,
+                    start_date_estimated=?,dose=?,dose_unit=?,frequency=?,notes=?,
+                    status=?,updated_at=? WHERE id=?
+                """,
+                (
+                    data["name"], data["prescriber"], data["started_on"],
+                    int(bool(data["start_date_estimated"])), data["dose"],
+                    data["dose_unit"], data["frequency"], data["notes"],
+                    data["status"], utc_now_iso(), medication_id,
+                ),
+            )
+        return cursor.rowcount > 0
+
+    def get_medication(self, medication_id: int) -> dict[str, object] | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM medications WHERE id=?", (medication_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_medications(self, *, active_only: bool = False) -> list[dict[str, object]]:
+        where = "WHERE status='Active'" if active_only else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM medications {where} ORDER BY name COLLATE NOCASE,id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_medication(self, medication_id: int) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM medications WHERE id=?", (medication_id,)
+            )
+        return cursor.rowcount > 0
+
+    def add_medication_event(
+        self,
+        medication_id: int,
+        new_dose: str,
+        *,
+        previous_dose: str = "",
+        effective_on: str | None = None,
+        date_estimated: bool = False,
+        context: str = "",
+        source: str = "user",
+        correction_of_id: int | None = None,
+    ) -> int:
+        new_value = _validate_text(new_dose, "New dose")
+        previous_value = _validate_text(previous_dose, "Previous dose")
+        if source not in {"user", "imported"}:
+            raise ValueError("Source must be user or imported")
+        effective = self._optional_date(effective_on, "Effective date")
+        if effective is None and date_estimated:
+            raise ValueError("An effective date is required when marked estimated")
+        with self.connect() as connection:
+            if connection.execute(
+                "SELECT 1 FROM medications WHERE id=?", (medication_id,)
+            ).fetchone() is None:
+                raise ValueError("Medication not found")
+            event_type = "dose_change"
+            if correction_of_id is not None:
+                original = connection.execute(
+                    "SELECT medication_id FROM medication_events WHERE id=?",
+                    (correction_of_id,),
+                ).fetchone()
+                if original is None or int(original["medication_id"]) != medication_id:
+                    raise ValueError("Correction must reference an event for this medication")
+                event_type = "correction"
+            cursor = connection.execute(
+                """
+                INSERT INTO medication_events (
+                    medication_id,event_type,previous_dose,new_dose,effective_on,
+                    date_estimated,recorded_at,context,source,correction_of_id
+                ) VALUES (?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    medication_id,event_type,previous_value,new_value,effective,
+                    int(bool(date_estimated)),utc_now_iso(),
+                    _validate_text(context, "Change context"),source,correction_of_id,
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def get_medication_events(
+        self, *, since: str | None = None, until: str | None = None
+    ) -> list[dict[str, object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if since:
+            clauses.append("COALESCE(e.effective_on,substr(e.recorded_at,1,10))>=?")
+            params.append(validate_entry_date(since))
+        if until:
+            clauses.append("COALESCE(e.effective_on,substr(e.recorded_at,1,10))<=?")
+            params.append(validate_entry_date(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT e.*,m.name AS medication_name FROM medication_events e
+                JOIN medications m ON m.id=e.medication_id
+                """ + where + " ORDER BY COALESCE(e.effective_on,substr(e.recorded_at,1,10)),e.id",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def add_medication_checkin(
+        self,
+        medication_id: int,
+        status: str,
+        *,
+        checked_at: str | None = None,
+        missed_reason: str = "",
+        notes: str = "",
+    ) -> int:
+        statuses = {"taken", "missed", "not_applicable", "prefer_not_to_say"}
+        reasons = {
+            "", "Forgot", "Felt worse", "Could not get a refill", "Cost or affordability",
+            "Schedule or routine disruption", "Difficulty accessing medication",
+            "Concern about side effects", "Other", "Prefer not to say",
+        }
+        if status not in statuses:
+            raise ValueError("Check-in status is invalid")
+        reason = _validate_text(missed_reason, "Missed-dose reason")
+        if reason not in reasons or (reason and status != "missed"):
+            raise ValueError("A missed-dose reason is only valid for a missed dose")
+        timestamp = checked_at or utc_now_iso()
+        try:
+            from datetime import datetime
+            datetime.fromisoformat(timestamp)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Check-in time must be an ISO date or timestamp") from exc
+        with self.connect() as connection:
+            if connection.execute(
+                "SELECT 1 FROM medications WHERE id=?", (medication_id,)
+            ).fetchone() is None:
+                raise ValueError("Medication not found")
+            cursor = connection.execute(
+                """
+                INSERT INTO medication_checkins
+                    (medication_id,checked_at,status,missed_reason,notes)
+                VALUES (?,?,?,?,?)
+                """,
+                (
+                    medication_id,timestamp,status,reason,
+                    _validate_text(notes, "Check-in notes"),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def get_medication_checkins(
+        self, *, since: str | None = None, until: str | None = None
+    ) -> list[dict[str, object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if since:
+            clauses.append("substr(c.checked_at,1,10)>=?")
+            params.append(validate_entry_date(since))
+        if until:
+            clauses.append("substr(c.checked_at,1,10)<=?")
+            params.append(validate_entry_date(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT c.*,m.name AS medication_name FROM medication_checkins c
+                JOIN medications m ON m.id=c.medication_id
+                """ + where + " ORDER BY c.checked_at,c.id",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_medication_checkin(self, checkin_id: int) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM medication_checkins WHERE id=?", (checkin_id,)
+            )
+        return cursor.rowcount > 0
+
+    def add_symptom_entry(
+        self,
+        symptom: str,
+        severity: int,
+        *,
+        onset_on: str | None = None,
+        onset_date_estimated: bool = False,
+        occurred_at: str | None = None,
+        duration: str = "",
+        frequency: str = "",
+        change_over_time: str = "unchanged",
+        daily_impact: str = "",
+        notes: str = "",
+    ) -> int:
+        if not isinstance(severity, int) or isinstance(severity, bool) or not 1 <= severity <= 10:
+            raise ValueError("Severity must be an integer between 1 and 10")
+        if change_over_time not in {"improving", "worsening", "unchanged"}:
+            raise ValueError("Symptom change must be improving, worsening, or unchanged")
+        onset = self._optional_date(onset_on, "Symptom onset date")
+        if onset is None and onset_date_estimated:
+            raise ValueError("An onset date is required when marked estimated")
+        timestamp = occurred_at or utc_now_iso()
+        try:
+            from datetime import datetime
+            datetime.fromisoformat(timestamp)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Symptom entry time must be an ISO date or timestamp") from exc
+        values = (
+            _validate_text(symptom, "Symptom", required=True)[:200], onset,
+            int(bool(onset_date_estimated)), timestamp, severity,
+            _validate_text(duration, "Duration")[:100],
+            _validate_text(frequency, "Frequency")[:100], change_over_time,
+            _validate_text(daily_impact, "Daily impact"),
+            _validate_text(notes, "Symptom notes"),
+        )
+        now = utc_now_iso()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO symptom_entries (
+                    symptom,onset_on,onset_date_estimated,occurred_at,severity,
+                    duration,frequency,change_over_time,daily_impact,notes,created_at,updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (*values, now, now),
+            )
+            return int(cursor.lastrowid)
+
+    def get_symptom_entries(
+        self, *, since: str | None = None, until: str | None = None
+    ) -> list[dict[str, object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if since:
+            clauses.append("substr(occurred_at,1,10)>=?")
+            params.append(validate_entry_date(since))
+        if until:
+            clauses.append("substr(occurred_at,1,10)<=?")
+            params.append(validate_entry_date(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM symptom_entries {where} ORDER BY occurred_at,id", params
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_symptom_entry(self, symptom_id: int, symptom: str, severity: int, **fields: object) -> bool:
+        allowed = {
+            "onset_on", "onset_date_estimated", "occurred_at", "duration",
+            "frequency", "change_over_time", "daily_impact", "notes",
+        }
+        if set(fields) - allowed:
+            raise ValueError("Invalid symptom fields")
+        if not isinstance(severity, int) or isinstance(severity, bool) or not 1 <= severity <= 10:
+            raise ValueError("Severity must be an integer between 1 and 10")
+        with self.connect() as connection:
+            current = connection.execute(
+                "SELECT * FROM symptom_entries WHERE id=?", (symptom_id,)
+            ).fetchone()
+            if current is None:
+                return False
+            data = {key: current[key] for key in allowed}
+            data.update(fields)
+            onset = self._optional_date(data["onset_on"], "Symptom onset date")
+            if onset is None and bool(data["onset_date_estimated"]):
+                raise ValueError("An onset date is required when marked estimated")
+            if data["change_over_time"] not in {"improving", "worsening", "unchanged"}:
+                raise ValueError("Symptom change must be improving, worsening, or unchanged")
+            try:
+                from datetime import datetime
+                datetime.fromisoformat(str(data["occurred_at"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Symptom entry time must be an ISO date or timestamp") from exc
+            cursor = connection.execute(
+                """
+                UPDATE symptom_entries SET symptom=?,severity=?,onset_on=?,
+                    onset_date_estimated=?,occurred_at=?,duration=?,frequency=?,
+                    change_over_time=?,daily_impact=?,notes=?,updated_at=? WHERE id=?
+                """,
+                (
+                    _validate_text(symptom, "Symptom", required=True)[:200], severity,
+                    onset, int(bool(data["onset_date_estimated"])), data["occurred_at"],
+                    _validate_text(str(data["duration"]), "Duration")[:100],
+                    _validate_text(str(data["frequency"]), "Frequency")[:100],
+                    data["change_over_time"],
+                    _validate_text(str(data["daily_impact"]), "Daily impact"),
+                    _validate_text(str(data["notes"]), "Symptom notes"), utc_now_iso(),
+                    symptom_id,
+                ),
+            )
+        return cursor.rowcount > 0
+
+    def delete_symptom_entry(self, symptom_id: int) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM symptom_entries WHERE id=?", (symptom_id,))
+        return cursor.rowcount > 0
+
+    def add_wellness_goal(
+        self, title: str, *, description: str = "", target_on: str | None = None,
+        status: str = "Not started", progress_note: str = "",
+    ) -> int:
+        statuses = {"Not started", "Working towards it", "Improving", "Achieved", "Paused"}
+        if status not in statuses:
+            raise ValueError("Goal status is invalid")
+        target = self._optional_date(target_on, "Goal target date")
+        now = utc_now_iso()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO wellness_goals
+                    (title,description,created_on,target_on,status,progress_note,updated_at)
+                VALUES (?,?,?,?,?,?,?)
+                """,
+                (
+                    _validate_text(title, "Goal title", required=True)[:200],
+                    _validate_text(description, "Goal description"),
+                    utc_now_iso()[:10], target, status,
+                    _validate_text(progress_note, "Progress note"), now,
+                ),
+            )
+            goal_id = int(cursor.lastrowid)
+            connection.execute(
+                "INSERT INTO wellness_goal_updates(goal_id,status,progress_note,recorded_at) VALUES (?,?,?,?)",
+                (goal_id, status, _validate_text(progress_note, "Progress note"), now),
+            )
+            return goal_id
+
+    def update_wellness_goal(
+        self, goal_id: int, *, title: str, description: str = "",
+        target_on: str | None = None, status: str, progress_note: str = "",
+    ) -> bool:
+        statuses = {"Not started", "Working towards it", "Improving", "Achieved", "Paused"}
+        if status not in statuses:
+            raise ValueError("Goal status is invalid")
+        with self.connect() as connection:
+            current = connection.execute(
+                "SELECT status,progress_note FROM wellness_goals WHERE id=?", (goal_id,)
+            ).fetchone()
+            if current is None:
+                return False
+            note = _validate_text(progress_note, "Progress note")
+            now = utc_now_iso()
+            connection.execute(
+                """
+                UPDATE wellness_goals SET title=?,description=?,target_on=?,status=?,
+                    progress_note=?,updated_at=? WHERE id=?
+                """,
+                (
+                    _validate_text(title, "Goal title", required=True)[:200],
+                    _validate_text(description, "Goal description"),
+                    self._optional_date(target_on, "Goal target date"), status, note, now, goal_id,
+                ),
+            )
+            if current["status"] != status or current["progress_note"] != note:
+                connection.execute(
+                    "INSERT INTO wellness_goal_updates(goal_id,status,progress_note,recorded_at) VALUES (?,?,?,?)",
+                    (goal_id, status, note, now),
+                )
+        return True
+
+    def get_wellness_goals(self) -> list[dict[str, object]]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT * FROM wellness_goals ORDER BY id DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    def get_wellness_goal_updates(self) -> list[dict[str, object]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT u.*,g.title AS goal_title FROM wellness_goal_updates u
+                JOIN wellness_goals g ON g.id=u.goal_id ORDER BY u.recorded_at,u.id
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_wellness_goal(self, goal_id: int) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM wellness_goals WHERE id=?", (goal_id,))
+        return cursor.rowcount > 0
+
+    def add_prescriber_question(self, question: str, *, pinned: bool = False) -> int:
+        now = utc_now_iso()
+        with self.connect() as connection:
+            if pinned:
+                connection.execute("UPDATE prescriber_questions SET pinned=0")
+            cursor = connection.execute(
+                """
+                INSERT INTO prescriber_questions(question,pinned,created_at,updated_at)
+                VALUES (?,?,?,?)
+                """,
+                (_validate_text(question, "Question", required=True), int(pinned), now, now),
+            )
+            return int(cursor.lastrowid)
+
+    def update_prescriber_question(
+        self, question_id: int, question: str, *, answered: bool, pinned: bool
+    ) -> bool:
+        now = utc_now_iso()
+        with self.connect() as connection:
+            if connection.execute(
+                "SELECT 1 FROM prescriber_questions WHERE id=?", (question_id,)
+            ).fetchone() is None:
+                return False
+            if pinned:
+                connection.execute("UPDATE prescriber_questions SET pinned=0")
+            cursor = connection.execute(
+                """
+                UPDATE prescriber_questions SET question=?,answered=?,pinned=?,updated_at=?
+                WHERE id=?
+                """,
+                (
+                    _validate_text(question, "Question", required=True),
+                    int(bool(answered)), int(bool(pinned)), now, question_id,
+                ),
+            )
+        return cursor.rowcount > 0
+
+    def get_prescriber_questions(self) -> list[dict[str, object]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM prescriber_questions ORDER BY pinned DESC,answered,id DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_prescriber_question(self, question_id: int) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM prescriber_questions WHERE id=?", (question_id,)
+            )
+        return cursor.rowcount > 0
+
+    def save_clinic_contact(
+        self, *, clinic_name: str, prescriber_name: str, phone: str,
+        email: str = "", appointment_details: str = "",
+    ) -> None:
+        import re
+
+        clean_phone = _validate_text(phone, "Phone number")[:80]
+        clean_email = _validate_text(email, "Email address")[:254]
+        if clean_phone and not re.fullmatch(r"[+()0-9 .-]{5,80}", clean_phone):
+            raise ValueError("Enter a valid phone number")
+        if clean_email and not re.fullmatch(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+            r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
+            clean_email,
+        ):
+            raise ValueError("Enter a valid email address")
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO clinic_contact
+                    (id,clinic_name,prescriber_name,phone,email,appointment_details,updated_at)
+                VALUES (1,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET clinic_name=excluded.clinic_name,
+                    prescriber_name=excluded.prescriber_name,phone=excluded.phone,
+                    email=excluded.email,appointment_details=excluded.appointment_details,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    _validate_text(clinic_name, "Clinic name")[:200],
+                    _validate_text(prescriber_name, "Prescriber name")[:200],
+                    clean_phone, clean_email,
+                    _validate_text(appointment_details, "Appointment details"), utc_now_iso(),
+                ),
+            )
+
+    def get_clinic_contact(self) -> dict[str, object] | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM clinic_contact WHERE id=1").fetchone()
+        return dict(row) if row else None
+
+    def delete_clinic_contact(self) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute("DELETE FROM clinic_contact WHERE id=1")
+        return cursor.rowcount > 0
+
     # ----------------------------------------------------------------- consent
 
     def get_consent(self, key: str) -> bool:

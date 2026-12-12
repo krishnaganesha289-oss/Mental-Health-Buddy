@@ -635,9 +635,11 @@ def create_pdf(
     start_date: str,
     end_date: str,
     generated_on: str,
+    *,
+    ensure_disclaimer: bool = True,
 ) -> bytes:
     """Render the edited report and a readable vector mood chart as a PDF."""
-    content = ensure_report_disclaimer(markdown)
+    content = ensure_report_disclaimer(markdown) if ensure_disclaimer else markdown
     buffer = io.BytesIO()
     doc = BaseDocTemplate(
         buffer,

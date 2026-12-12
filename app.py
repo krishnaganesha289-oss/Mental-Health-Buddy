@@ -98,6 +98,12 @@ pages = [
         help="Create and export a date-bounded summary of selected personal wellness data",
     ),
     st.Page(
+        "app_pages/medication_wellness.py",
+        title="Medication & Wellness",
+        icon=":material/medical_services:",
+        help="Track personal medication and wellness events and prepare for follow-up",
+    ),
+    st.Page(
         "app_pages/memories.py",
         title="Memories",
         icon=":material/bookmarks:",
