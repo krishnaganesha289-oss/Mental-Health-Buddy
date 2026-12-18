@@ -34,6 +34,9 @@ credentials*.json
 data/
 backups/
 
+# Large demo exports are published as release assets, not repository blobs.
+demo/assets/*.mp4
+
 # Logs
 logs/
 *.log

@@ -1,6 +1,8 @@
-# Mental Health Buddy
+# MENTAL HEALTH BUDDY
 
-**A privacy-first, local AI-powered mental wellness support system.**
+## Privacy-First AI-Powered Mental Wellness Companion
+
+**Mental Health Buddy** is a private, local-first mental wellness companion for check-ins, reflection, and everyday support. It combines Streamlit, SQLite, and local Ollama processing to keep the core experience on the user's device.
 
 Mental Health Buddy is a local-first wellness companion built with Python, Streamlit, SQLite, and Ollama. It brings mood check-ins, private journaling, descriptive insights, and optional AI-supported reflection into one self-hosted application.
 
@@ -8,11 +10,11 @@ Mental Health Buddy is a local-first wellness companion built with Python, Strea
 
 ## Project Demonstration
 
-[![Watch the Mental Health Buddy demo](https://img.shields.io/badge/Watch-project%20demo-1f6b5c?style=for-the-badge)](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/mental_health_buddy_demo.mp4)
+[![Mental Health Buddy demonstration thumbnail](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/Mental_Health_Buddy_Thumbnail.png)](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/Mental_Health_Buddy_Demo.mp4)
 
-[Watch or download the 3-minute demo video](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/mental_health_buddy_demo.mp4) from the existing GitHub release.
+[**WATCH PROJECT DEMO**](https://github.com/krishnaganesha289-oss/Mental-Health-Buddy/releases/download/hackathon-demo-v1/Mental_Health_Buddy_Demo.mp4)
 
-The walkthrough presents the dashboard, local AI companion, mood tracking and insights, journaling, user-controlled memories, thought reframing, mindful activities, wellness report preview, voice privacy controls, and local Ollama status. Its example profile and entries are fictional. See [demo video notes](docs/demo_video/README.md) for more detail.
+The walkthrough presents the dashboard, AI Companion, Mood tracker, Journal, mental-weather style dashboard summaries, Thought Reframer, Mindful Play Studio, wellness reporting, medication and wellness follow-up views, voice privacy controls, and local Ollama/SQLite architecture. Demonstration profile and entries are fictional. See [demo video notes](docs/demo_video/README.md) for more detail.
 
 ## Problem Statement
 
@@ -55,7 +57,7 @@ The app combines local data entry and descriptive tracking with optional AI-supp
 
 ## Screenshots
 
-No screenshots are embedded yet. The repository has older demo captures, but they have not been approved as clean, representative public screenshots. Follow the [screenshot checklist](docs/screenshots/README.md) to capture current application screens using fictional data and verify each image before publishing.
+Selected fictional-data captures are available in [hackathon_demo/screenshots](hackathon_demo/screenshots). The repository documentation also includes a [screenshot checklist](docs/screenshots/README.md) for validating public captures.
 
 ## Technology Stack
 
@@ -89,7 +91,7 @@ utils/                    Shared app state and UI helpers
 tests/                    Pytest unit and UI smoke tests
 assets/                   Locally served visual assets
 docs/                     Architecture, test/limitation, and capture documentation
-demo/                     HSIL demo script; final MP4 is not yet recorded
+demo/                     Demo and release preparation assets
 data/                     Local database and prepared models (ignored by Git)
 ```
 
