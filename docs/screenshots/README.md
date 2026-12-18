@@ -1,6 +1,6 @@
 # Screenshot Checklist
 
-The repository does not yet include approved screenshots for the public README. Existing captures under `hackathon_demo/screenshots/` are demo-working files and have not been reviewed as clean, representative portfolio images. Do not copy them into public documentation without checking their content and context.
+Approved fictional-data captures of the recent redesign are stored in `recent/` and embedded in the root README. Existing captures under `hackathon_demo/screenshots/` are demo-working files and should be reviewed individually before reuse in public documentation.
 
 Capture genuine screens from the running application; do not mock, composite, or generate application UI. Before saving any image, verify it contains no real names, personal notes, account identifiers, private file paths, or other sensitive information. Use only clearly fictional data in a separate disposable database and remove that database after capture.
 
@@ -24,4 +24,4 @@ Capture genuine screens from the running application; do not mock, composite, or
 6. Save approved images in this directory with descriptive names, then add them to the README using relative links.
 7. Recheck every image and link before publishing. Do not include local databases, model files, audio recordings, or raw demo data.
 
-No screenshots were created or copied as part of this documentation update.
+The recent redesign captures were taken from the running application using an isolated fictional-data database and reviewed for obvious personal or private text.

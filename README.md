@@ -57,7 +57,33 @@ The app combines local data entry and descriptive tracking with optional AI-supp
 
 ## Screenshots
 
-Selected fictional-data captures are available in [hackathon_demo/screenshots](hackathon_demo/screenshots). The repository documentation also includes a [screenshot checklist](docs/screenshots/README.md) for validating public captures.
+The following captures show the recent visual redesign using an isolated database populated only with fictional demonstration data.
+
+### Dashboard
+
+![Mental Health Buddy redesigned dashboard](docs/screenshots/recent/dashboard.png)
+
+### AI Companion
+
+![Mental Health Buddy AI Companion](docs/screenshots/recent/ai-companion.png)
+
+### Mood tracker
+
+![Mental Health Buddy Mood tracker](docs/screenshots/recent/mood-tracker.png)
+
+### Journal
+
+![Mental Health Buddy Journal](docs/screenshots/recent/journal.png)
+
+### Thought Reframer
+
+![Mental Health Buddy Thought Reframer](docs/screenshots/recent/thought-reframer.png)
+
+### Mindful Play Studio
+
+![Mental Health Buddy Mindful Play Studio](docs/screenshots/recent/mindful-play-studio.png)
+
+Additional demo captures are available in [hackathon_demo/screenshots](hackathon_demo/screenshots). The repository documentation includes a [screenshot checklist](docs/screenshots/README.md) for public capture review.
 
 ## Technology Stack
 
