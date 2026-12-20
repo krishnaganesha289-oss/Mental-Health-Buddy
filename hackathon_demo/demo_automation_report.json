@@ -1,0 +1,8 @@
+{
+  "failures": [],
+  "videoPath": "E:\\mental health buddy\\hackathon_demo\\raw\\page@787c427e9d5f5d16e13490b425c26eb5.webm",
+  "finalVideo": "E:\\mental health buddy\\hackathon_demo\\mental_health_buddy_demo.mp4",
+  "screenshotsDir": "E:\\mental health buddy\\hackathon_demo\\screenshots",
+  "testResults": "237 passed, 3 skipped",
+  "notes": "Latest demo includes Voice Companion and Walk & Talk pages plus automated pytest screenshot."
+}

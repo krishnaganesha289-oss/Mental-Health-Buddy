@@ -1,0 +1,9 @@
+........................................................................ [ 30%]
+........................................................................ [ 60%]
+........................................................................ [ 90%]
+.sss....................                                                 [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_voice_integration.py:40: Set MHB_RUN_VOICE_INTEGRATION=1 to run real Piper/Whisper/Ollama checks.
+SKIPPED [1] tests\test_voice_integration.py:60: Set MHB_RUN_VOICE_INTEGRATION=1 to run real Piper/Whisper/Ollama checks.
+SKIPPED [1] tests\test_voice_integration.py:72: Set MHB_RUN_VOICE_INTEGRATION=1 to run real Piper/Whisper/Ollama checks.
+237 passed, 3 skipped in 25.40s
