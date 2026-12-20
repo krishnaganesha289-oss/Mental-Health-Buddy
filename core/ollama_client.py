@@ -40,7 +40,13 @@ class OllamaClient:
         """Return installed model names, or raise a friendly connection error."""
         try:
             response = self._client.list()
-        except (httpx.ConnectError, httpx.TimeoutException, ollama.ResponseError) as exc:
+        except (
+            ConnectionError,
+            TimeoutError,
+            httpx.ConnectError,
+            httpx.TimeoutException,
+            ollama.ResponseError,
+        ) as exc:
             raise OllamaUnavailableError(
                 f"Could not reach Ollama at {self.settings.ollama_host}. "
                 "Start Ollama and try again."
@@ -82,7 +88,13 @@ class OllamaClient:
                 model=self.settings.ollama_model,
                 messages=list(messages),
             )
-        except (httpx.ConnectError, httpx.TimeoutException, ollama.ResponseError) as exc:
+        except (
+            ConnectionError,
+            TimeoutError,
+            httpx.ConnectError,
+            httpx.TimeoutException,
+            ollama.ResponseError,
+        ) as exc:
             raise OllamaUnavailableError(
                 f"Could not reach Ollama at {self.settings.ollama_host}. "
                 "Start Ollama and try again."

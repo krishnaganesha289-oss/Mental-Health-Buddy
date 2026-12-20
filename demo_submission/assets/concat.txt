@@ -1,0 +1,6 @@
+file 'E:/mental health buddy/demo_submission/assets/card_title.mp4'
+file 'E:/mental health buddy/demo_submission/assets/rec1.mp4'
+file 'E:/mental health buddy/demo_submission/assets/card_voice.mp4'
+file 'E:/mental health buddy/demo_submission/assets/rec2.mp4'
+file 'E:/mental health buddy/demo_submission/assets/card_tests.mp4'
+file 'E:/mental health buddy/demo_submission/assets/card_close.mp4'

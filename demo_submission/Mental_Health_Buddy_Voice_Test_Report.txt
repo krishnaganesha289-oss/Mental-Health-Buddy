@@ -1,0 +1,80 @@
+MENTAL HEALTH BUDDY - VOICE TEST REPORT
+========================================
+Date: 2026-12-20
+Scope: Local voice pipeline (Whisper STT + Ollama LLM + Piper TTS)
+
+COMPONENT STATUS (ACTUAL)
+- Ollama service: RUNNING (local API responded at http://127.0.0.1:11434/api/tags)
+- Ollama model: llama3.2:3b INSTALLED (confirmed by API; configured default in config/settings.py)
+- faster-whisper: INSTALLED (1.2.1)
+- Whisper model (base.en): CACHED/AVAILABLE locally (model_is_cached=True)
+- Piper TTS: INSTALLED (piper-tts 1.9.0)
+- Piper voice: en_US-lessac-medium PREPARED (data/models/piper/en_US-lessac-medium.onnx + .onnx.json)
+- pyttsx3 fallback: INSTALLED (2.99)
+
+REAL ENGINE INTEGRATION TESTS (PYTEST)
+- Command: $env:MHB_RUN_VOICE_INTEGRATION='1'; .\.venv\Scripts\python.exe -m pytest tests/test_voice_integration.py -v
+- Result: 3 passed in 71.08s
+  PASS test_piper_speech_is_transcribed_by_faster_whisper
+  PASS test_real_chatbot_replies_to_a_normal_message
+  PASS test_crisis_input_bypasses_ollama
+
+END-TO-END VOICE PIPELINE TEST (REAL EXECUTION)
+Script: demo_submission/assets/voice_e2e_test.py
+Input audio: demo_submission/assets/test_mic_input.wav (synthetic speech WAV, 247384 bytes, clear spoken sentence)
+Note: No physical microphone hardware was available in this automated environment. A genuine speech WAV file was used as the audio input. The Whisper->Ollama->Piper pipeline was executed live locally on that input. No pre-recorded AI response was substituted.
+
+A. WHISPER SPEECH-TO-TEXT (REAL)
+- Engine: faster-whisper
+- Model: base.en
+- Language: en
+- Transcription: "Hello, I am feeling a little stressed today and I would like some calm breathing advice."
+- Confidence: high
+- avg_logprob: -0.21095639183407738
+- no_speech_prob: 0.00039398486842401326
+- Segment count: 1
+- Audio duration: 5.608625s
+- Transcription time: 4.31s
+- Result: PASS (transcription correct and meaningful)
+
+B. OLLAMA LOCAL AI (REAL)
+- Host: http://localhost:11434
+- Model: llama3.2:3b
+- Available: True
+- Prompt sent: transcribed Whisper text (above)
+- Response: "It can be overwhelming when stress builds up. Can you tell me more about what's causing you stress today? Is it something specific that's on your mind, or is it a general feeling that's been hanging around all day?"
+- Crisis: false
+- Safety level: none
+- Response time: 6.97s
+- Result: PASS (local Ollama generated response)
+
+C. PIPER TEXT-TO-SPEECH (REAL)
+- Engine: piper:en_US-lessac-medium
+- MIME: audio/wav
+- Output file: demo_submission/assets/voice_e2e_response.wav
+- Output size: 507864 bytes
+- Duration: 11.52s
+- Synthesis time: 9.95s
+- Result: PASS (valid WAV generated; audio content present)
+
+D. END-TO-END (MIC/AUDIO INPUT -> WHISPER -> OLLAMA -> PIPER -> AUDIO RESPONSE)
+- Total pipeline time: 21.23s
+- End-to-end result: PASS
+- Audible playback: Piper-generated WAV is a valid playable audio file (11.52s). The video includes the actual generated Piper response audio on the voice-evidence card. In-app browser playback depends on local audio device/browser session.
+
+APP UI VOICE CHECK
+- Voice Companion page opened in running Streamlit app (screenshot 11_voice_companion.png).
+- Walk & Talk page opened (screenshot 27_walk_talk.png).
+- Settings page shows voice controls/consent section (screenshot 25_settings.png).
+- Browser automation launched with microphone permission granted and fake audio capture device configured; full component-level mic button interaction was not fully automated due to Streamlit custom component iframe constraints.
+
+FAILURES / UNAVAILABLE
+- No physical microphone device available for a human-spoken live recording in this automated environment.
+- Full in-browser "click mic, speak, see transcript appear, hear playback" was partially limited by automation constraints; the underlying real pipeline was fully verified by real integration tests and direct E2E execution.
+
+EVIDENCE FILES
+- demo_submission/assets/voice_e2e_report.json
+- demo_submission/assets/voice_e2e_response.wav
+- demo_submission/assets/test_mic_input.wav
+- demo_submission/screenshots/11_voice_companion.png
+- demo_submission/Mental_Health_Buddy_Final_Demo.mp4 (includes voice evidence card with actual Piper audio)

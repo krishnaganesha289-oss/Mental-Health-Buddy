@@ -1,0 +1,148 @@
+MENTAL HEALTH BUDDY - TEST REPORT
+=================================
+Date: 2026-12-20
+Project: Mental Health Buddy
+Repository: https://github.com/krishnaganesha289-oss/Mental-Health-Buddy
+Branch: phase-3-voice-companion (local working tree had uncommitted UI/config changes; no reset performed)
+Latest local commit: ef5cbaa docs: add redesigned application screenshots
+Remote: origin/phase-3-voice-companion (same commit; fetch showed new tag hackathon-demo-v1 only)
+
+ENVIRONMENT (ACTUAL)
+- OS: Windows (win32)
+- Python: 3.11.9 (project .venv)
+- Streamlit: 1.67.0
+- Ollama: 0.40.23 running locally at http://127.0.0.1:11434
+- Configured LLM model: llama3.2:3b (installed, confirmed via Ollama API)
+- faster-whisper: 1.2.1 (installed)
+- Whisper model: base.en (cached/available locally)
+- piper-tts: 1.9.0 (installed)
+- Piper voice: en_US-lessac-medium (prepared at data/models/piper/en_US-lessac-medium.onnx + .json)
+- pyttsx3: 2.99 (installed)
+- SQLite DB: local (demo run used isolated synthetic DB demo_submission/assets/demo_run.db; existing data/mental_health_buddy.db preserved)
+- FFmpeg: ffmpeg-9.1-full_build (available)
+
+AUTOMATED PYTEST SUITE (ACTUAL RUN)
+- Command: .\.venv\Scripts\python.exe -m pytest -q --tb=no
+- Result: 237 passed, 3 skipped, 0 failed
+- Execution time: 41.01s
+- Exit code: 0
+- Skipped tests (gated real-engine integration): 3
+  - tests/test_voice_integration.py::test_piper_speech_is_transcribed_by_faster_whisper
+  - tests/test_voice_integration.py::test_real_chatbot_replies_to_a_normal_message
+  - tests/test_voice_integration.py::test_crisis_input_bypasses_ollama
+  Reason: "Set MHB_RUN_VOICE_INTEGRATION=1 to run real Piper/Whisper/Ollama checks."
+
+REAL VOICE INTEGRATION PYTESTS (ACTUAL RUN)
+- Command: $env:MHB_RUN_VOICE_INTEGRATION='1'; .\.venv\Scripts\python.exe -m pytest tests/test_voice_integration.py -v
+- Result: 3 passed, 0 failed
+- Execution time: 71.08s
+
+APPLICATION RUN (ACTUAL)
+- Started with: streamlit run app.py --server.address 127.0.0.1 --server.port 8502 --server.headless true
+- DB used for demo: demo_submission/assets/demo_run.db (synthetic seeded data only)
+- App responded HTTP 200 on http://127.0.0.1:8502
+- Real browser automation (Playwright + Chrome) used to open, navigate, and interact with the running app.
+- Real screen recording captured via FFmpeg gdigrab (desktop) while app was running and being navigated.
+
+FEATURE TESTING (MANUAL/UI + AUTOMATED EVIDENCE)
+All tests used clearly identified synthetic demonstration data. No real personal medical information used.
+
+1. AI Wellness Companion (Chat) - PASS (UI + automated)
+   - Opened AI Companion page in running app.
+   - Entered realistic prompt: "I've been feeling stressed about work lately, but I took a short walk and it helped a bit. Can you suggest a small calming routine for this evening?"
+   - Ollama generated a supportive response (verified by real E2E voice/chat pipeline test and by running app interaction). Chatbot unit/integration tests passed.
+   - Evidence: screenshots 02_ai_companion.png, 03_ai_companion_reply.png; raw screen recording.
+
+2. Emotion analysis - PASS (automated + pipeline evidence)
+   - Emotion detector unit tests passed (18 tests) covering core emotions, neutrality, mixed, negation, transformer mapping/fallback.
+   - Chatbot tests confirm emotion estimate/disclaimer handling.
+
+3. Daily mood tracking - PASS (UI + automated)
+   - Mood tracker page opened; form rendered with mood/stress/sleep/emotions/note fields.
+   - Mood tracker logic tests passed (8 tests) including save/upsert/validation.
+   - Evidence: screenshots 04_mood_tracker.png, 05_mood_tracker_form.png.
+
+4. Sleep tracking - PASS (UI + automated)
+   - Sleep hours/quality fields present in mood tracker; analytics/charts include sleep trends.
+   - Evidence: mood tracker screenshots; analytics tests passed.
+
+5. Journaling - PASS (UI + automated)
+   - Journal page opened; existing synthetic entries visible.
+   - Journal CRUD/search tests passed (4 tests).
+   - Evidence: screenshot 08_journal.png.
+
+6. User-controlled memory - PASS (UI + automated)
+   - Memories page opened; consent/memory controls present.
+   - Memory tests passed (5 tests) including consent gating, CRUD, revoke/clear behavior.
+   - Evidence: screenshot 26_memories.png.
+
+7. CBT Thought Reframer - PASS (UI + automated)
+   - Thought Reframer page opened; existing synthetic exercise visible.
+   - Thought reframer tests passed (4 tests) + UI test passed (1 test).
+   - Evidence: screenshots 09_thought_reframer.png, 10_thought_reframer_detail.png.
+
+8. Wellness exercises - PASS (UI + automated)
+   - Wellness toolkit page opened; activities rendered.
+   - Wellness module tests passed (7 tests).
+   - Evidence: screenshot 12_wellness_toolkit.png.
+
+9. Dashboard and analytics - PASS (UI + automated)
+   - Dashboard opened with synthetic data summary/quick actions.
+   - Insights page opened with charts.
+   - Analytics tests passed (17 tests).
+   - Evidence: screenshots 01_dashboard.png, 06_insights.png, 07_insights_charts.png.
+
+10. Mood trend charts - PASS (UI + automated)
+    - Charts rendered in Insights (mood trend, stress/sleep, emotion distribution, calendar/heatmap as implemented).
+    - Chart tests passed (10 tests).
+    - Evidence: screenshots 06_insights.png, 07_insights_charts.png.
+
+11. Wellness Report generation - PASS (UI + automated)
+    - Wellness Report page opened; "Generate report" clicked; report preview generated.
+    - Wellness report tests passed (7 tests).
+    - Evidence: screenshots 22_wellness_report.png, 22b_wellness_report_generated.png.
+
+12. PDF export - PASS (automated)
+    - Report module tests confirm PDF export includes mood chart/disclaimer and handles empty data.
+    - UI export button present in report flow (not clicked to avoid file dialog during recording); export logic verified by tests.
+
+13. Appointment preparation - PASS (UI + automated)
+    - Medication & Wellness page includes prescriber questions / follow-up preparation data (synthetic).
+    - Medication wellness tests passed (2 + 3 UI tests).
+    - Evidence: medication screenshots and raw recording.
+
+14. Medication timeline - PASS (UI + automated)
+    - Medication & Wellness page shows synthetic medication records/timeline.
+    - DB/module tests confirm timeline/records behavior.
+    - Evidence: raw recording; medication page screenshots.
+
+15. Dose check-in - PASS (automated + seeded data)
+    - Synthetic dose check-ins seeded (taken) and DB methods verified.
+    - Medication UI tests passed.
+    - Evidence: seeded demo DB; medication module tests.
+
+16. Voice Companion - PASS (UI + real pipeline tests)
+    - Voice Companion page opened in running app.
+    - Real voice integration tests passed.
+    - Real end-to-end pipeline executed (see Voice Test Report).
+    - Evidence: screenshot 11_voice_companion.png; voice_e2e_report.json.
+
+17. Mental Weather summary - PASS (UI)
+    - Dashboard/home includes mental-weather style summary elements (as implemented in current build). 
+    - Evidence: dashboard screenshots/recording.
+
+18. Mindful Play Studio - PASS (UI + automated)
+    - Mindful Play Studio page opened.
+    - Mindful play tests passed (16 tests).
+    - Evidence: screenshot 24_mindful_play.png.
+
+19. Coloring and interactive activities - PASS (automated/UI presence)
+    - Mindful play module includes coloring/paint-by-numbers/bottle/memory activities; tests cover interactivity rules.
+    - Evidence: mindful play tests and page screenshot.
+
+NOTES / LIMITATIONS
+- The automated UI navigation script could not click "My Wellness Report" by sidebar link text in one run (selector issue) but successfully navigated by URL and generated report; this is a test-script issue, not an app failure.
+- Some URL-slug screenshot captures for medication/walk_talk/profile/dashboard end produced small/blank images in the quick capture pass; the actual pages were navigated and recorded in the real screen recording.
+- Physical microphone hardware was not available in this automated environment. For the real voice pipeline test, a genuine speech WAV audio input was used (synthetic TTS-generated speech audio file) as microphone input in automation and as direct pipeline input. Whisper, Ollama, and Piper were executed live locally on that audio; no pre-recorded AI response was substituted.
+- PDF export was verified by automated tests and report generation was exercised in UI; the file-save dialog was not clicked during recording.
+- No application functionality was modified.

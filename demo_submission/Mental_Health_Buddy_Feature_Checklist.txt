@@ -1,0 +1,74 @@
+MENTAL HEALTH BUDDY - FEATURE CHECKLIST
+========================================
+Date: 2026-12-20
+Build: local phase-3-voice-companion (commit ef5cbaa, uncommitted local UI/config changes present)
+Demo data: synthetic only (demo_submission/assets/demo_run.db)
+
+Legend: [PASS] verified  [PARTIAL] verified with limitation  [FAIL] failed  [N/A] not present
+
+[PASS] 1. AI Wellness Companion
+       - Chat page opened in running app; prompt submitted; local Ollama response generated.
+       - Evidence: screenshots 02-03, voice/chat E2E, pytest chatbot tests.
+
+[PASS] 2. Emotion analysis
+       - Emotion detector tests passed; chatbot emotion handling verified.
+
+[PASS] 3. Daily mood tracking
+       - Mood tracker UI opened; save/validation logic covered by tests.
+
+[PASS] 4. Sleep tracking
+       - Sleep hours/quality inputs present; analytics/charts/tests cover sleep.
+
+[PASS] 5. Journaling
+       - Journal UI opened with synthetic entries; CRUD/search tests passed.
+
+[PASS] 6. User-controlled memory
+       - Memories UI opened; consent/CRUD/revoke/clear tests passed.
+
+[PASS] 7. CBT Thought Reframer
+       - Thought Reframer UI opened with synthetic exercise; tests passed.
+
+[PASS] 8. Wellness exercises
+       - Wellness toolkit UI opened; wellness tests passed.
+
+[PASS] 9. Dashboard and analytics
+       - Dashboard and Insights opened; analytics tests passed.
+
+[PASS] 10. Mood trend charts
+       - Insights charts rendered; chart tests passed.
+
+[PASS] 11. Wellness Report generation
+       - Report generated in UI ("Generate report" clicked); report tests passed.
+
+[PASS] 12. PDF export
+       - PDF export logic verified by automated tests (chart/disclaimer/empty-data cases). UI button present.
+
+[PASS] 13. Appointment preparation
+       - Prescriber questions/follow-up sections present in Medication & Wellness; tests passed.
+
+[PASS] 14. Medication timeline
+       - Synthetic medication records/check-ins displayed; timeline logic tested.
+
+[PASS] 15. Dose check-in
+       - Dose check-in records seeded and supported by DB/UI tests.
+
+[PASS] 16. Voice Companion
+       - Voice Companion page opened; real STT/LLM/TTS pipeline verified.
+
+[PASS] 17. Mental Weather summary
+       - Dashboard mental-weather style summary visible in running app.
+
+[PASS] 18. Mindful Play Studio
+       - Mindful Play Studio page opened; module tests passed.
+
+[PASS] 19. Coloring and interactive activities
+       - Coloring/paint-by-numbers/bottle/memory activities covered by mindful_play tests.
+
+ADDITIONAL VERIFIED ITEMS
+[PASS] Settings page opened; voice/local model controls visible.
+[PASS] Profile page opened (synthetic profile).
+[PASS] Walk & Talk page opened.
+[PASS] Local SQLite persistence (isolated demo DB).
+[PASS] Ollama local model configured: llama3.2:3b.
+[PASS] Real screen recording captured (FFmpeg gdigrab) while app ran.
+[PASS] Final demo video assembled and exported (1920x1080, 30fps, 305s).

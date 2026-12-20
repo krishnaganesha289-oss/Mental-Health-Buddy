@@ -1,21 +1,21 @@
 [theme]
-primaryColor = "#2F6F6B"
-backgroundColor = "#F7F7F3"
-secondaryBackgroundColor = "#E8F0EE"
-textColor = "#22313A"
+primaryColor = "#7470C8"
+backgroundColor = "#F7F5EF"
+secondaryBackgroundColor = "#ECEEE7"
+textColor = "#263249"
 font = "sans serif"
 
 [theme.dark]
-primaryColor = "#7FC8BF"
-backgroundColor = "#111A1D"
-secondaryBackgroundColor = "#1D2A2E"
-textColor = "#E8F0EE"
+primaryColor = "#A7A3E8"
+backgroundColor = "#151B2B"
+secondaryBackgroundColor = "#232A40"
+textColor = "#F2F1EB"
 
 [theme.light]
-primaryColor = "#2F6F6B"
-backgroundColor = "#F7F7F3"
-secondaryBackgroundColor = "#E8F0EE"
-textColor = "#22313A"
+primaryColor = "#7470C8"
+backgroundColor = "#F7F5EF"
+secondaryBackgroundColor = "#ECEEE7"
+textColor = "#263249"
 
 [server]
 headless = false

@@ -1,0 +1,43 @@
+{
+  "input_audio": "E:\\mental health buddy\\demo_submission\\assets\\test_mic_input.wav",
+  "input_audio_bytes": 247384,
+  "faster_whisper_available": true,
+  "whisper_model_cached": true,
+  "whisper": {
+    "text": "Hello, I am feeling a little stressed today and I would like some calm breathing advice.",
+    "language": "en",
+    "duration": 5.608625,
+    "engine": "faster-whisper",
+    "model": "base.en",
+    "confidence": "high",
+    "avg_logprob": -0.21095639183407738,
+    "no_speech_prob": 0.00039398486842401326,
+    "segment_count": 1,
+    "transcribe_seconds": 4.31
+  },
+  "ollama_host": "http://localhost:11434",
+  "ollama_model": "llama3.2:3b",
+  "ollama_available": true,
+  "ollama_models": [
+    "llama3.2:3b"
+  ],
+  "ollama": {
+    "reply": "It can be overwhelming when stress builds up. Can you tell me more about what's causing you stress today? Is it something specific that's on your mind, or is it a general feeling that's been hanging around all day?",
+    "crisis": false,
+    "support_message": null,
+    "safety_level": "none",
+    "response_seconds": 6.97
+  },
+  "piper_available": true,
+  "piper_voice_ready": true,
+  "piper": {
+    "engine": "piper:en_US-lessac-medium",
+    "mime_type": "audio/wav",
+    "output_bytes": 507864,
+    "output_path": "E:\\mental health buddy\\demo_submission\\assets\\voice_e2e_response.wav",
+    "synth_seconds": 9.95,
+    "duration_seconds": 11.52
+  },
+  "total_pipeline_seconds": 21.23,
+  "success": true
+}
